@@ -13,8 +13,9 @@
             margin: 0;
             padding: 0;
             width: 100%;
-            height: 100%;
-            overflow: hidden;
+            min-height: 100%;
+            overflow-x: hidden;
+            overflow-y: auto;
             background-color: #020306;
             font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
             user-select: none;
@@ -33,7 +34,7 @@
 <body class="relative">
 
     <!-- WebGL Canvas Container -->
-    <div id="canvas-container" class="w-full h-full"></div>
+    <div id="canvas-container" class="w-full h-screen"></div>
 
     <script>
         /**
@@ -49,8 +50,8 @@
         let targetRotationY = 0;
         let currentRotationX = 0.25;
         let currentRotationY = 0;
-        let targetZoom = 18;
-        let currentZoom = 18;
+        let targetZoom = 19.5;
+        let currentZoom = 19.5;
         let isDragging = false;
         let previousMousePosition = { x: 0, y: 0 };
         let initialPinchDistance = null;
@@ -396,9 +397,11 @@
             const colors = [];
             textParticleData = [];
 
-            const scaleX = 0.0115;
-            const scaleY = 0.0115;
-            const offsetY = -7.05; // Positioned neatly beneath the rose stem
+            // Responsive scaling so the text fits cleanly inside both mobile and desktop frames
+            const isPortrait = window.innerHeight > window.innerWidth;
+            const scaleX = isPortrait ? 0.0068 : 0.0085;
+            const scaleY = isPortrait ? 0.0068 : 0.0085;
+            const offsetY = -5.65; // Positioned clearly inside the frame beneath the stem
 
             // Sample lit pixels to form a dense, luminous 3D particle inscription
             for (let py = 0; py < canvas.height; py += 2) {
@@ -558,11 +561,13 @@
                 isDragging = false;
             });
 
-            // Mouse Wheel Zoom
+            // Mouse Wheel Zoom (only when holding Ctrl/Cmd so regular page scrolling works naturally)
             domElement.addEventListener('wheel', (e) => {
-                e.preventDefault();
-                targetZoom += e.deltaY * 0.012;
-                targetZoom = Math.max(7.5, Math.min(34, targetZoom));
+                if (e.ctrlKey || e.metaKey) {
+                    e.preventDefault();
+                    targetZoom += e.deltaY * 0.025;
+                    targetZoom = Math.max(7.5, Math.min(34, targetZoom));
+                }
             }, { passive: false });
 
             // Touch Drag & Pinch-to-Zoom
@@ -610,6 +615,12 @@
                 camera.aspect = window.innerWidth / window.innerHeight;
                 camera.updateProjectionMatrix();
                 renderer.setSize(window.innerWidth, window.innerHeight);
+
+                if (textPoints) {
+                    const isPortrait = window.innerHeight > window.innerWidth;
+                    const scaleRatio = isPortrait ? 0.85 : 1.0;
+                    textPoints.scale.set(scaleRatio, scaleRatio, 1);
+                }
             });
         }
 
