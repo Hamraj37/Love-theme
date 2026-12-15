@@ -64,14 +64,14 @@
     <div id="canvas-container" class="w-full h-screen"></div>
 
     <!-- Subtle Romantic Love Quote Overlay with Particle Effect -->
-    <div id="love-quote-wrapper" class="pointer-events-none fixed inset-x-0 bottom-6 sm:bottom-10 flex flex-col items-center justify-center px-6 z-10 gap-2">
+    <div id="love-quote-wrapper" class="pointer-events-none fixed inset-x-0 bottom-3 sm:bottom-5 flex flex-col items-center justify-center px-6 z-10 gap-1.5">
         <div class="relative flex items-center justify-center max-w-xl w-full">
             <canvas id="quote-particle-canvas" class="pointer-events-none absolute -inset-x-8 -inset-y-6 w-[calc(100%+4rem)] h-[calc(100%+3rem)]"></canvas>
-            <p id="love-quote-container" class="relative text-center italic font-serif text-sm sm:text-base md:text-lg tracking-wide text-rose-200/85 drop-shadow-[0_0_12px_rgba(255,77,109,0.65)]">
+            <p id="love-quote-container" class="relative text-center italic font-serif text-xs sm:text-sm md:text-base tracking-wide text-rose-200/85 drop-shadow-[0_0_12px_rgba(255,77,109,0.65)]">
                 "In all the world, there is no heart for me like yours."
             </p>
         </div>
-        <span id="tap-hint" class="text-[11px] uppercase tracking-[0.22em] text-rose-300/45 transition-opacity duration-500">
+        <span id="tap-hint" class="text-[10px] uppercase tracking-[0.22em] text-rose-300/45 transition-opacity duration-500">
             Tap rose
         </span>
     </div>
@@ -161,7 +161,7 @@
 
             // Main Group holding the 3D Rose
             roseGroup = new THREE.Group();
-            roseGroup.position.y = 1.85;
+            roseGroup.position.y = 2.35;
             roseGroup.scale.set(1.12, 1.12, 1.12);
             scene.add(roseGroup);
 
@@ -766,7 +766,7 @@
                     const brightness = imgData[idx];
                     if (brightness > 110) {
                         const tx = ((x - canvas.width / 2) / canvas.width) * 10.2;
-                        const ty = -((y - canvas.height / 2) / canvas.height) * 2.55 - 4.35;
+                        const ty = -((y - canvas.height / 2) / canvas.height) * 2.55 - 3.65;
                         const tz = (Math.random() - 0.5) * 0.18;
 
                         const sx = tx + (Math.random() - 0.5) * 14;
@@ -867,7 +867,7 @@
 
                 if (textParticleData && textParticleData.length > 0) {
                     for (let i = 0; i < textParticleData.length; i++) {
-                        textParticleData[i].ty += 2.2;
+                        textParticleData[i].ty += 1.65;
                     }
                 }
             } else {
@@ -881,7 +881,7 @@
 
                 if (textParticleData && textParticleData.length > 0) {
                     for (let i = 0; i < textParticleData.length; i++) {
-                        textParticleData[i].ty -= 2.2;
+                        textParticleData[i].ty -= 1.65;
                     }
                 }
             }
@@ -1167,9 +1167,9 @@
                 currentRotationY = ((currentRotationY + Math.PI) % twoPi + twoPi) % twoPi - Math.PI;
                 targetRotationY = 0;
                 rosePoints.rotation.y += (0 - rosePoints.rotation.y) * 0.1;
-                roseGroup.position.y = 0.65 + Math.sin(elapsedTime * 1.1) * 0.08;
+                roseGroup.position.y = 0.85 + Math.sin(elapsedTime * 1.1) * 0.08;
             } else {
-                roseGroup.position.y = 1.85 + Math.sin(elapsedTime * 1.1) * 0.12;
+                roseGroup.position.y = 2.35 + Math.sin(elapsedTime * 1.1) * 0.12;
                 rosePoints.rotation.y = Math.sin(elapsedTime * 0.6) * 0.06;
             }
             roseGroup.scale.set(1.12, 1.12, 1.12);
