@@ -24,10 +24,10 @@
             display: block;
             width: 100%;
             height: 100%;
-            cursor: grab;
+            cursor: pointer;
         }
-        canvas:active {
-            cursor: grabbing;
+        #love-quote-container {
+            transition: opacity 1.4s ease-in-out, transform 1.4s ease-in-out;
         }
     </style>
 </head>
@@ -36,40 +36,65 @@
     <!-- WebGL Canvas Container -->
     <div id="canvas-container" class="w-full h-screen"></div>
 
+    <!-- Subtle Floating Romantic Love Quotes Overlay -->
+    <div id="love-quote-wrapper" class="pointer-events-none fixed inset-x-0 bottom-6 sm:bottom-10 flex flex-col items-center justify-center px-6 z-10 gap-2">
+        <p id="love-quote-container" class="text-center italic font-serif text-sm sm:text-base md:text-lg tracking-wide text-rose-200/85 max-w-xl opacity-0 translate-y-2 drop-shadow-[0_0_12px_rgba(255,77,109,0.65)]">
+            "In all the world, there is no heart for me like yours."
+        </p>
+        <span id="tap-hint" class="text-[11px] uppercase tracking-[0.22em] text-rose-300/45 transition-opacity duration-500">
+            Tap rose
+        </span>
+    </div>
+
     <script>
         /**
          * Global State & Configuration
          */
         let scene, camera, renderer;
-        let roseGroup, rosePoints, starPoints, textPoints;
+        let roseGroup, rosePoints, starPoints, textPoints, nagmaSparkles;
         let particleData = [];
         let textParticleData = [];
+        let sparkleData = [];
         let bloomProgress = 0;
         let autoRotate = true;
+        let isNagmaRevealed = false;
+        let morphProgress = 0;
+        let pointerDownPos = { x: 0, y: 0 };
         let targetRotationX = 0.25;
         let targetRotationY = 0;
         let currentRotationX = 0.25;
         let currentRotationY = 0;
-        let targetZoom = 19.5;
-        let currentZoom = 19.5;
+        let targetZoom = 18.5;
+        let currentZoom = 18.5;
         let isDragging = false;
         let previousMousePosition = { x: 0, y: 0 };
         let initialPinchDistance = null;
         let clock = new THREE.Clock();
 
-        // Color Palette (Crimson Ruby Rose)
-        const palette = {
-            name: 'Crimson Ruby',
-            inner: new THREE.Color(0x52000d),
-            mid: new THREE.Color(0xd90429),
-            edge: new THREE.Color(0xff4d6d),
-            tip: new THREE.Color(0xffb3c1)
+        // Romantic love quotes collection
+        const LOVE_QUOTES = [
+            "\"In all the world, there is no heart for me like yours.\"",
+            "\"Every love story is beautiful, but ours is my favorite.\"",
+            "\"You are my today and all of my tomorrows.\"",
+            "\"If I had a single flower for every time I thought of you, I could walk forever in my garden.\"",
+            "\"To love and be loved is to feel the sun from both sides.\"",
+            "\"Whatever our souls are made of, yours and mine are the same.\""
+        ];
+        let currentQuoteIndex = 0;
+
+        // Crimson Rose Color Palette
+        const PALETTE = {
+            core: new THREE.Color('#6b0516'),
+            mid: new THREE.Color('#ff1438'),
+            edge: new THREE.Color('#ff758f'),
+            stemDark: new THREE.Color('#135927'),
+            stemLight: new THREE.Color('#52ff88')
         };
 
         /**
-         * Generates a soft radial glow sprite texture procedurally using HTML5 Canvas
+         * Generates a soft radial glowing particle texture via offscreen HTML5 Canvas
          */
-        function createGlowTexture() {
+        function createParticleTexture() {
             const canvas = document.createElement('canvas');
             canvas.width = 64;
             canvas.height = 64;
@@ -77,306 +102,382 @@
 
             const gradient = ctx.createRadialGradient(32, 32, 0, 32, 32, 32);
             gradient.addColorStop(0.0, 'rgba(255, 255, 255, 1.0)');
-            gradient.addColorStop(0.2, 'rgba(255, 255, 255, 0.85)');
-            gradient.addColorStop(0.45, 'rgba(255, 255, 255, 0.3)');
+            gradient.addColorStop(0.28, 'rgba(255, 240, 245, 0.96)');
+            gradient.addColorStop(0.58, 'rgba(255, 150, 175, 0.48)');
             gradient.addColorStop(1.0, 'rgba(0, 0, 0, 0.0)');
 
             ctx.fillStyle = gradient;
             ctx.fillRect(0, 0, 64, 64);
 
-            const texture = new THREE.CanvasTexture(canvas);
-            return texture;
+            return new THREE.CanvasTexture(canvas);
         }
 
         /**
-         * Builds the mathematical 3D point cloud for the Rose, Sepals, Stem, and Leaves
+         * Initializes the Three.js Scene, Camera, Renderer, and Particles
          */
-        function buildRoseGeometry() {
+        function init() {
+            const container = document.getElementById('canvas-container');
+
+            // 1. Scene Setup
+            scene = new THREE.Scene();
+            scene.fog = new THREE.FogExp2(0x020306, 0.015);
+
+            // 2. Camera Setup (Responsive distance so rose + text fit comfortably inside frame)
+            const aspect = container.clientWidth / container.clientHeight;
+            camera = new THREE.PerspectiveCamera(45, aspect, 0.1, 200);
+            const isPortrait = container.clientHeight > container.clientWidth;
+            targetZoom = isPortrait ? 19.6 : 15.2;
+            currentZoom = targetZoom;
+            camera.position.set(0, 0.25, currentZoom);
+
+            // 3. Renderer Setup
+            renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false, powerPreference: 'high-performance' });
+            renderer.setSize(container.clientWidth, container.clientHeight);
+            renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+            renderer.setClearColor(0x020306, 1);
+            container.appendChild(renderer.domElement);
+
+            // 4. Create Rose Group (rotates) & Particle Systems
+            roseGroup = new THREE.Group();
+            roseGroup.position.y = 1.85;
+            roseGroup.scale.set(1.12, 1.12, 1.12);
+            scene.add(roseGroup);
+
+            buildRoseParticles();
+            buildNagmaTargets();
+            buildNagmaSparkles();
+            buildTextParticles();
+            buildStarfield();
+
+            // 5. Setup Event Listeners & Love Quotes Cycle
+            setupInteractions(container);
+            startQuoteCycle();
+            window.addEventListener('resize', onWindowResize);
+        }
+
+        /**
+         * Starts smooth cycling of romantic love quotes
+         */
+        function startQuoteCycle() {
+            const quoteEl = document.getElementById('love-quote-container');
+            if (!quoteEl) return;
+
+            setTimeout(() => {
+                quoteEl.classList.remove('opacity-0', 'translate-y-2');
+                quoteEl.classList.add('opacity-100', 'translate-y-0');
+            }, 900);
+
+            setInterval(() => {
+                quoteEl.classList.remove('opacity-100', 'translate-y-0');
+                quoteEl.classList.add('opacity-0', 'translate-y-2');
+
+                setTimeout(() => {
+                    currentQuoteIndex = (currentQuoteIndex + 1) % LOVE_QUOTES.length;
+                    quoteEl.textContent = LOVE_QUOTES[currentQuoteIndex];
+                    quoteEl.classList.remove('opacity-0', 'translate-y-2');
+                    quoteEl.classList.add('opacity-100', 'translate-y-0');
+                }, 1400);
+            }, 5500);
+        }
+
+        /**
+         * Procedurally constructs the 3D Rose (Petals, Receptacle, Sepals, Stem, Thorns, Serrated Leaves)
+         */
+        function buildRoseParticles() {
+            if (rosePoints) {
+                roseGroup.remove(rosePoints);
+                rosePoints.geometry.dispose();
+                rosePoints.material.dispose();
+            }
+
+            particleData = [];
             const positions = [];
             const colors = [];
-            const initialPositions = [];
-            particleData = [];
+            const tempColor = new THREE.Color();
 
-            const goldenAngle = 2.39996323; // ~137.508 degrees in radians
+            function addParticle(tx, ty, tz, color, partType, layerT = 0) {
+                const spread = 18;
+                const theta = Math.random() * Math.PI * 2;
+                const phi = Math.acos((Math.random() * 2) - 1);
+                const r = 4 + Math.random() * spread;
 
-            // 1. ROSE PETALS (Phyllotaxis Spiral + Sculpted Cup Curvature)
-            const numPetals = 42;
-            const pointsPerPetal = 340;
+                const sx = r * Math.sin(phi) * Math.cos(theta);
+                const sy = r * Math.cos(phi) - 1.5;
+                const sz = r * Math.sin(phi) * Math.sin(theta);
 
-            for (let p = 0; p < numPetals; p++) {
-                const t = p / numPetals; // 0 = innermost bud, 1 = outermost petal
+                positions.push(sx, sy, sz);
+                colors.push(color.r, color.g, color.b);
+
+                particleData.push({
+                    sx, sy, sz,
+                    tx, ty, tz,
+                    nx: tx, ny: ty, nz: tz,
+                    r0: color.r, g0: color.g, b0: color.b,
+                    partType,
+                    layerT,
+                    phase: Math.random() * Math.PI * 2,
+                    speed: 0.8 + Math.random() * 1.4
+                });
+            }
+
+            // ==========================================
+            // 1. ROSE PETALS (Golden-Angle Phyllotaxis)
+            // ==========================================
+            const totalPetals = 54;
+            const goldenAngle = 2.399963229728653;
+
+            for (let p = 0; p < totalPetals; p++) {
+                const t = p / (totalPetals - 1);
                 const baseAngle = p * goldenAngle;
 
-                // Petal dimensions scale outward
-                const petalLength = 0.9 + Math.pow(t, 0.82) * 3.1;
-                const petalWidth = 0.65 + Math.pow(t, 0.78) * 2.55;
-                // Tilt angle opens up from tight vertical bud to flaring outer petals
-                const tiltAngle = 0.14 + Math.pow(t, 1.15) * 1.18;
-                const baseRadius = 0.08 + t * 0.48;
-                const verticalOffset = 2.2 - t * 0.55;
+                const petalHeight = 1.45 + Math.pow(t, 0.85) * 1.65;
+                const tiltAngle = 0.08 + Math.pow(t, 1.05) * 1.18;
+                const radialOffset = 0.08 + Math.pow(t, 1.15) * 1.45;
+                const yBase = 1.45 - Math.pow(t, 1.2) * 0.65;
+                const wrapWidth = 1.45 - t * 0.35;
 
-                for (let i = 0; i < pointsPerPetal; i++) {
-                    // Distribute particles more densely near the luminous outer rim of each petal
-                    let u = Math.pow(Math.random(), 0.58); // 0 (base) to 1 (tip)
-                    let v = (Math.random() - 0.5) * 2;     // -1 (left edge) to 1 (right edge)
+                const uSteps = Math.floor(30 + t * 26);
+                const vSteps = Math.floor(28 + t * 24);
 
-                    // Concentrate extra particles along the border ridge for glowing petal outlines
-                    if (Math.random() < 0.28) {
-                        if (Math.random() < 0.5) {
-                            u = 0.86 + Math.random() * 0.14;
+                for (let iu = 0; iu <= uSteps; iu++) {
+                    const u = (iu / uSteps) * 2 - 1;
+                    const uAbs = Math.abs(u);
+
+                    for (let iv = 0; iv <= vSteps; iv++) {
+                        const v = iv / vSteps;
+
+                        const widthProfile = Math.sin(Math.pow(v, 0.72) * Math.PI);
+                        if (uAbs > widthProfile + 0.04) continue;
+
+                        const isEdge = (uAbs > widthProfile - 0.085) || (v > 0.92);
+                        if (!isEdge && Math.random() > 0.68) continue;
+
+                        const uNorm = widthProfile > 0.001 ? u / widthProfile : 0;
+                        const theta = uNorm * wrapWidth;
+
+                        const cupDepth = (1 - uNorm * uNorm) * Math.sin(v * Math.PI) * (0.35 + t * 0.25);
+                        const rimCurl = Math.pow(v, 3.2) * (0.32 + t * 0.55);
+                        const edgeRoll = Math.pow(uAbs, 2.5) * Math.pow(v, 1.8) * 0.22;
+
+                        const rLocal = radialOffset + cupDepth + rimCurl + edgeRoll;
+                        const px = rLocal * Math.sin(theta);
+                        const pz = rLocal * Math.cos(theta) - radialOffset * 0.45;
+                        const py = v * petalHeight;
+
+                        const cosT = Math.cos(tiltAngle);
+                        const sinT = Math.sin(tiltAngle);
+                        const ty1 = py * cosT - pz * sinT;
+                        const tz1 = py * sinT + pz * cosT;
+
+                        const cosA = Math.cos(baseAngle);
+                        const sinA = Math.sin(baseAngle);
+                        const fx = px * cosA + tz1 * sinA;
+                        const fz = -px * sinA + tz1 * cosA;
+                        const fy = yBase + ty1;
+
+                        const edgeFactor = Math.min(1, Math.pow(v, 1.35) * 0.75 + Math.pow(Math.abs(uNorm), 2.2) * 0.55);
+                        if (edgeFactor < 0.42) {
+                            tempColor.lerpColors(PALETTE.core, PALETTE.mid, edgeFactor / 0.42);
                         } else {
-                            v = (Math.random() < 0.5 ? -1 : 1) * (0.82 + Math.random() * 0.18);
+                            tempColor.lerpColors(PALETTE.mid, PALETTE.edge, (edgeFactor - 0.42) / 0.58);
                         }
-                    }
 
-                    // Heart/Teardrop Petal Width Profile
-                    const widthProfile = Math.sin(Math.pow(u, 0.68) * Math.PI);
-                    const localX = v * petalWidth * 0.5 * widthProfile;
-                    const localY = u * petalLength;
-
-                    // Cupping curvature + outward lip curl at the top tip
-                    const cupDepth = (1 - v * v) * Math.sin(u * Math.PI) * (0.35 + t * 0.35);
-                    const lipCurl = Math.pow(u, 3.2) * (0.28 + t * 0.52);
-                    const localZ = cupDepth - lipCurl;
-
-                    // Apply petal tilt around local X axis
-                    const tiltedY = localY * Math.cos(tiltAngle) - localZ * Math.sin(tiltAngle);
-                    const tiltedZ = localY * Math.sin(tiltAngle) + localZ * Math.cos(tiltAngle) + baseRadius;
-
-                    // Rotate around the rose's central Y axis
-                    const worldX = localX * Math.cos(baseAngle) + tiltedZ * Math.sin(baseAngle);
-                    const worldZ = -localX * Math.sin(baseAngle) + tiltedZ * Math.cos(baseAngle);
-                    const worldY = verticalOffset + tiltedY;
-
-                    // Color calculation based on depth and rim proximity
-                    const rimFactor = Math.max(Math.pow(u, 1.8), Math.abs(v) * 0.85);
-                    const color = new THREE.Color();
-
-                    if (t < 0.25) {
-                        color.lerpColors(palette.inner, palette.mid, rimFactor * 0.85 + t);
-                    } else {
-                        color.lerpColors(palette.mid, palette.edge, rimFactor);
-                        if (rimFactor > 0.86) {
-                            color.lerp(palette.tip, (rimFactor - 0.86) * 5.0);
+                        if (isEdge) {
+                            tempColor.lerp(PALETTE.edge, 0.78);
+                        } else {
+                            tempColor.multiplyScalar(0.95);
                         }
+
+                        const jx = (Math.random() - 0.5) * 0.015;
+                        const jy = (Math.random() - 0.5) * 0.015;
+                        const jz = (Math.random() - 0.5) * 0.015;
+
+                        addParticle(fx + jx, fy + jy, fz + jz, tempColor, 'petal', t);
                     }
-
-                    // Subtle organic sparkle variance
-                    color.offsetHSL((Math.random() - 0.5) * 0.015, 0, (Math.random() - 0.5) * 0.06);
-
-                    addParticle(
-                        worldX, worldY, worldZ,
-                        color,
-                        'petal',
-                        t,
-                        rimFactor,
-                        positions, initialPositions, colors
-                    );
                 }
             }
 
-            // 2. RECEPTACLE & SEPALS (Green calyx beneath the rose head)
-            const greenDark = new THREE.Color(0x0b3d1e);
-            const greenMid = new THREE.Color(0x1db954);
-            const greenBright = new THREE.Color(0x69f0ae);
-
-            // Calyx bulb
+            // ==========================================
+            // 2. RECEPTACLE & CALYX SEPALS
+            // ==========================================
             for (let i = 0; i < 650; i++) {
-                const u = Math.random();
-                const theta = Math.random() * Math.PI * 2;
-                const y = 1.15 + u * 0.65;
-                const radius = Math.sin(u * Math.PI) * 0.58 + 0.12;
-                const x = Math.cos(theta) * radius;
-                const z = Math.sin(theta) * radius;
+                const v = Math.random();
+                const angle = Math.random() * Math.PI * 2;
+                const radius = 0.22 + Math.sin(v * Math.PI) * 0.36;
+                const x = Math.cos(angle) * radius;
+                const z = Math.sin(angle) * radius;
+                const y = 0.45 + v * 0.52;
 
-                const col = greenDark.clone().lerp(greenMid, u * 0.8 + Math.random() * 0.2);
-                addParticle(x, y, z, col, 'sepal', 0.5, 0.5, positions, initialPositions, colors);
+                tempColor.lerpColors(PALETTE.stemDark, PALETTE.stemLight, 0.35 + v * 0.45);
+                addParticle(x, y, z, tempColor, 'sepal', 0);
             }
 
-            // 5 Pointed Sepals curling underneath the outer petals
             const numSepals = 5;
             for (let s = 0; s < numSepals; s++) {
-                const angle = (s / numSepals) * Math.PI * 2 + 0.3;
-                for (let i = 0; i < 240; i++) {
-                    const u = Math.random();
-                    const v = (Math.random() - 0.5) * 2;
-                    const width = (1 - Math.pow(u, 0.8)) * 0.48;
+                const baseAngle = (s / numSepals) * Math.PI * 2 + 0.3;
+                for (let i = 0; i < 340; i++) {
+                    const v = Math.random();
+                    const u = (Math.random() * 2 - 1);
+                    const width = (1 - Math.pow(v, 1.3)) * 0.28;
+                    if (Math.abs(u) > 1) continue;
 
-                    const localX = v * width;
-                    const localR = 0.45 + u * 1.95;
-                    const localY = 1.55 + Math.sin(u * Math.PI * 0.75) * 0.35 - Math.pow(u, 2.2) * 0.75;
+                    const localX = u * width;
+                    const droop = Math.pow(v, 1.7) * 0.75;
+                    const localZ = 0.45 + v * 1.15;
+                    const localY = 0.78 - droop + Math.sin(v * Math.PI) * 0.12;
 
-                    const wx = localX * Math.cos(angle) + localR * Math.sin(angle);
-                    const wz = -localX * Math.sin(angle) + localR * Math.cos(angle);
+                    const cosA = Math.cos(baseAngle);
+                    const sinA = Math.sin(baseAngle);
+                    const fx = localX * cosA + localZ * sinA;
+                    const fz = -localX * sinA + localZ * cosA;
 
-                    const col = greenMid.clone().lerp(greenBright, u * 0.75);
-                    addParticle(wx, localY, wz, col, 'sepal', 0.7, u, positions, initialPositions, colors);
+                    tempColor.lerpColors(PALETTE.stemDark, PALETTE.stemLight, 0.3 + v * 0.65);
+                    addParticle(fx, localY, fz, tempColor, 'sepal', 0);
                 }
             }
 
+            // ==========================================
             // 3. CURVED STEM & THORNS
-            const stemPointsCount = 1900;
-            for (let i = 0; i < stemPointsCount; i++) {
-                const u = Math.random(); // 0 = top under calyx, 1 = bottom of stem
-                const y = 1.2 - u * 6.8;
-                // Gentle S-curve sway
-                const curveX = Math.sin(u * Math.PI * 1.15) * 0.42;
-                const curveZ = Math.cos(u * Math.PI * 0.8) * 0.18 - 0.18;
-
-                const theta = Math.random() * Math.PI * 2;
-                const r = 0.11 + (1 - u) * 0.035 + (Math.random() - 0.5) * 0.025;
-
-                const x = curveX + Math.cos(theta) * r;
-                const z = curveZ + Math.sin(theta) * r;
-
-                const highlight = (Math.cos(theta - 0.5) + 1) * 0.5;
-                const col = greenDark.clone().lerp(greenMid, 0.4 + highlight * 0.55);
-                addParticle(x, y, z, col, 'stem', u, highlight, positions, initialPositions, colors);
+            // ==========================================
+            function getStemCenter(y) {
+                const t = (0.5 - y) / 5.5;
+                return {
+                    x: Math.sin(t * Math.PI * 1.15) * 0.32,
+                    z: Math.cos(t * Math.PI * 0.85) * 0.18 - 0.18
+                };
             }
 
-            // Stem Thorns
-            const thornPositions = [0.22, 0.45, 0.68, 0.85];
-            thornPositions.forEach((uPos, idx) => {
-                const baseY = 1.2 - uPos * 6.8;
-                const curveX = Math.sin(uPos * Math.PI * 1.15) * 0.42;
-                const curveZ = Math.cos(uPos * Math.PI * 0.8) * 0.18 - 0.18;
-                const dir = idx % 2 === 0 ? 1 : -1;
+            for (let i = 0; i < 2450; i++) {
+                const y = 0.5 - Math.random() * 5.3;
+                const center = getStemCenter(y);
+                const angle = Math.random() * Math.PI * 2;
+                const isSurface = Math.random() > 0.25;
+                const r = isSurface ? (0.12 + Math.random() * 0.03) : (Math.random() * 0.12);
 
-                for (let i = 0; i < 65; i++) {
-                    const t = Math.random();
-                    const spread = (1 - t) * 0.11;
-                    const tx = curveX + dir * (0.1 + t * 0.34);
-                    const ty = baseY - t * 0.14 + (Math.random() - 0.5) * spread;
-                    const tz = curveZ + (Math.random() - 0.5) * spread;
+                const x = center.x + Math.cos(angle) * r;
+                const z = center.z + Math.sin(angle) * r;
 
-                    const col = greenMid.clone().lerp(greenBright, t);
-                    addParticle(tx, ty, tz, col, 'stem', uPos, t, positions, initialPositions, colors);
+                const lightSide = (Math.cos(angle) + 1) * 0.5;
+                tempColor.lerpColors(PALETTE.stemDark, PALETTE.stemLight, 0.25 + lightSide * 0.65);
+                addParticle(x, y, z, tempColor, 'stem', 0);
+            }
+
+            const thornHeights = [-0.6, -1.7, -2.9, -4.0];
+            thornHeights.forEach((ty, idx) => {
+                const center = getStemCenter(ty);
+                const angle = idx * 2.1 + 0.5;
+                for (let i = 0; i < 45; i++) {
+                    const v = Math.random();
+                    const u = (Math.random() * 2 - 1) * (1 - v);
+                    const r = 0.13 + v * 0.26;
+                    const yOff = v * 0.12 + u * 0.08 * (1 - v);
+                    const fx = center.x + Math.cos(angle) * r - Math.sin(angle) * u * 0.05;
+                    const fz = center.z + Math.sin(angle) * r + Math.cos(angle) * u * 0.05;
+
+                    tempColor.lerpColors(PALETTE.stemDark, PALETTE.stemLight, 0.4 + v * 0.5);
+                    addParticle(fx, ty + yOff, fz, tempColor, 'stem', 0);
                 }
             });
 
-            // 4. SERRATED ROSE LEAVES (Left & Right Branches)
-            const leafConfigs = [
-                { stemU: 0.34, side: 1, scale: 1.05, pitch: 0.25, yaw: 0.2 },
-                { stemU: 0.56, side: -1, scale: 1.15, pitch: 0.2, yaw: -0.25 }
-            ];
+            // ==========================================
+            // 4. COMPOUND SERRATED ROSE LEAVES
+            // ==========================================
+            function buildLeaf(attachY, yawAngle, pitchAngle, scale, flipZ = 1) {
+                const stemPos = getStemCenter(attachY);
 
-            leafConfigs.forEach(cfg => {
-                const attachY = 1.2 - cfg.stemU * 6.8;
-                const attachX = Math.sin(cfg.stemU * Math.PI * 1.15) * 0.42;
-                const attachZ = Math.cos(cfg.stemU * Math.PI * 0.8) * 0.18 - 0.18;
+                for (let i = 0; i < 110; i++) {
+                    const t = i / 110;
+                    const lx = t * 1.15 * scale;
+                    const ly = Math.sin(t * Math.PI) * 0.12 * scale;
+                    const lz = 0;
 
-                // Leaf Petiole (branchlet)
-                for (let i = 0; i < 220; i++) {
-                    const t = Math.random();
-                    const bx = attachX + cfg.side * t * 1.25 * cfg.scale;
-                    const by = attachY + t * 0.45 * cfg.scale;
-                    const bz = attachZ + Math.sin(t * Math.PI) * 0.15 * cfg.yaw;
-                    const col = greenDark.clone().lerp(greenMid, 0.5 + t * 0.4);
-                    addParticle(bx, by, bz, col, 'leaf', cfg.stemU, t, positions, initialPositions, colors);
+                    const p = rotate3D(lx, ly, lz, yawAngle, pitchAngle, flipZ);
+                    tempColor.lerpColors(PALETTE.stemDark, PALETTE.stemLight, 0.45);
+                    addParticle(stemPos.x + p.x, attachY + p.y, stemPos.z + p.z, tempColor, 'leaf', 0);
                 }
 
-                // Main Leaf Blade + Two Side Leaflets
                 const leaflets = [
-                    { offsetX: 1.25, offsetY: 0.45, offsetZ: 0.0, size: 1.0, angle: 0.15 },
-                    { offsetX: 0.72, offsetY: 0.28, offsetZ: 0.22, size: 0.62, angle: 0.65 },
-                    { offsetX: 0.72, offsetY: 0.28, offsetZ: -0.22, size: 0.62, angle: -0.55 }
+                    { offsetX: 1.15, offsetZ: 0.0, rotY: 0.0, size: 1.05, count: 1180 },
+                    { offsetX: 0.65, offsetZ: 0.25, rotY: 0.72, size: 0.76, count: 720 },
+                    { offsetX: 0.65, offsetZ: -0.25, rotY: -0.72, size: 0.76, count: 720 }
                 ];
 
                 leaflets.forEach(lf => {
-                    const count = Math.floor(1100 * lf.size);
-                    for (let i = 0; i < count; i++) {
-                        let u = Math.pow(Math.random(), 0.72); // 0 base to 1 pointed tip
-                        let v = (Math.random() - 0.5) * 2;     // -1 to 1 across width
+                    for (let i = 0; i < lf.count; i++) {
+                        const v = Math.random();
+                        const u = Math.random() * 2 - 1;
+                        const uAbs = Math.abs(u);
 
-                        // Emphasize leaf veins and serrated edges
-                        const isEdge = Math.random() < 0.26;
+                        const baseWidth = Math.sin(Math.pow(v, 0.65) * Math.PI) * 0.58;
+                        const serration = Math.abs(Math.sin(v * Math.PI * 11)) * 0.055 * (1 - v * 0.3);
+                        const maxWidth = baseWidth + serration;
+
+                        const isEdge = uAbs > 0.84;
+                        const isMidrib = uAbs < 0.08;
+                        if (!isEdge && !isMidrib && Math.random() > 0.65) continue;
+
+                        const lx0 = v * 1.45 * lf.size * scale;
+                        const lz0 = u * maxWidth * lf.size * scale;
+                        const ly0 = Math.sin(v * Math.PI) * 0.16 * scale - Math.pow(uAbs, 1.8) * 0.09 * scale;
+
+                        const cosR = Math.cos(lf.rotY);
+                        const sinR = Math.sin(lf.rotY);
+                        const lx1 = lf.offsetX * scale + (lx0 * cosR - lz0 * sinR);
+                        const lz1 = lf.offsetZ * scale + (lx0 * sinR + lz0 * cosR);
+                        const ly1 = lf.offsetX * 0.08 * scale + ly0;
+
+                        const p = rotate3D(lx1, ly1, lz1, yawAngle, pitchAngle, flipZ);
+
                         if (isEdge) {
-                            v = (Math.random() < 0.5 ? -1 : 1) * (0.88 + Math.random() * 0.12);
+                            tempColor.copy(PALETTE.stemLight);
+                        } else if (isMidrib) {
+                            tempColor.lerpColors(PALETTE.stemDark, PALETTE.stemLight, 0.75);
+                        } else {
+                            tempColor.lerpColors(PALETTE.stemDark, PALETTE.stemLight, 0.25 + v * 0.55);
                         }
 
-                        // Serrated teeth modulation along the margin
-                        const serration = 1 + 0.09 * Math.sin(u * 28.0);
-                        const bladeWidth = Math.sin(Math.pow(u, 0.65) * Math.PI) * 0.85 * lf.size * serration;
-                        const bladeLength = 2.15 * lf.size * cfg.scale;
-
-                        const lx = u * bladeLength;
-                        const lz = v * bladeWidth;
-                        // V-fold along center vein + gentle droop at leaf tip
-                        const ly = Math.abs(v) * 0.16 * lf.size - Math.pow(u, 2.1) * 0.45 * lf.size;
-
-                        // Rotate leaflet slightly
-                        const rx = lx * Math.cos(lf.angle) - lz * Math.sin(lf.angle);
-                        const rz = lx * Math.sin(lf.angle) + lz * Math.cos(lf.angle);
-
-                        const worldX = attachX + cfg.side * (lf.offsetX * cfg.scale + rx);
-                        const worldY = attachY + lf.offsetY * cfg.scale + ly;
-                        const worldZ = attachZ + lf.offsetZ * cfg.scale + rz;
-
-                        const edgeGlow = Math.max(Math.abs(v), u * 0.7);
-                        const isCenterVein = Math.abs(v) < 0.07;
-                        const col = greenDark.clone().lerp(greenMid, 0.35 + edgeGlow * 0.65);
-                        if (edgeGlow > 0.85 || isCenterVein) {
-                            col.lerp(greenBright, 0.6);
-                        }
-
-                        addParticle(worldX, worldY, worldZ, col, 'leaf', cfg.stemU, edgeGlow, positions, initialPositions, colors);
+                        addParticle(stemPos.x + p.x, attachY + p.y, stemPos.z + p.z, tempColor, 'leaf', 0);
                     }
                 });
-            });
+            }
 
-            // Create BufferGeometry
+            function rotate3D(x, y, z, yaw, pitch, flipZ) {
+                const zf = z * flipZ;
+                const x1 = x * Math.cos(pitch) - y * Math.sin(pitch);
+                const y1 = x * Math.sin(pitch) + y * Math.cos(pitch);
+                const x2 = x1 * Math.cos(yaw) + zf * Math.sin(yaw);
+                const z2 = -x1 * Math.sin(yaw) + zf * Math.cos(yaw);
+                return { x: x2, y: y1, z: z2 };
+            }
+
+            buildLeaf(-1.25, 0.35, -0.22, 1.05, 1);
+            buildLeaf(-2.35, 2.75, -0.28, 1.15, -1);
+            buildLeaf(-3.45, -1.15, -0.35, 0.92, 1);
+
             const geometry = new THREE.BufferGeometry();
             geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
             geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
 
             const material = new THREE.PointsMaterial({
-                size: 0.115,
-                map: createGlowTexture(),
+                size: 0.095,
+                map: createParticleTexture(),
                 vertexColors: true,
                 transparent: true,
-                opacity: 0.92,
+                opacity: 1.0,
                 depthWrite: false,
                 blending: THREE.AdditiveBlending,
                 sizeAttenuation: true
             });
 
             rosePoints = new THREE.Points(geometry, material);
+            rosePoints.frustumCulled = false;
             roseGroup.add(rosePoints);
         }
 
         /**
-         * Helper to register each particle with its target coordinates, start burst coordinates, and animation metadata
+         * Samples an offscreen 2D canvas into target 3D particle coordinates for "Nagma"
          */
-        function addParticle(x, y, z, color, partType, layerT, rimFactor, positions, initialPositions, colors) {
-            // Scattered starting position for the bloom entrance
-            const spread = 12.0;
-            const sx = x * 0.25 + (Math.random() - 0.5) * spread;
-            const sy = y - 3.5 + (Math.random() - 0.5) * spread;
-            const sz = z * 0.25 + (Math.random() - 0.5) * spread;
-
-            positions.push(sx, sy, sz);
-            initialPositions.push(sx, sy, sz);
-            colors.push(color.r, color.g, color.b);
-
-            particleData.push({
-                tx: x,
-                ty: y,
-                tz: z,
-                sx: sx,
-                sy: sy,
-                sz: sz,
-                partType: partType,
-                layerT: layerT,
-                rimFactor: rimFactor,
-                phase: Math.random() * Math.PI * 2,
-                speed: 0.8 + Math.random() * 1.4
-            });
-        }
-
-        /**
-         * Builds glowing 3D particle text "I Love You" underneath the rose
-         */
-        function buildLoveTextParticles() {
+        function buildNagmaTargets() {
             const canvas = document.createElement('canvas');
             canvas.width = 1024;
             canvas.height = 256;
@@ -385,9 +486,135 @@
             ctx.fillStyle = '#000000';
             ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-            // Render crisp, elegant cursive/serif typography onto offscreen canvas
             ctx.fillStyle = '#ffffff';
-            ctx.font = 'italic bold 118px Georgia, "Times New Roman", serif';
+            ctx.font = 'italic bold 132px Georgia, "Times New Roman", serif';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText('Nagma', canvas.width / 2, canvas.height / 2);
+
+            const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+            const points = [];
+
+            for (let y = 0; y < canvas.height; y += 2) {
+                for (let x = 0; x < canvas.width; x += 2) {
+                    const idx = (y * canvas.width + x) * 4;
+                    if (imgData[idx] > 110) {
+                        const wx = ((x - canvas.width / 2) / canvas.width) * 10.6;
+                        const wy = -((y - canvas.height / 2) / canvas.height) * 2.65 - 0.15;
+                        const wz = (Math.random() - 0.5) * 0.25;
+                        points.push({ x: wx, y: wy, z: wz });
+                    }
+                }
+            }
+
+            // Shuffle points so particles swirl uniformly from petals, stem & leaves into "Nagma"
+            for (let i = points.length - 1; i > 0; i--) {
+                const j = Math.floor(Math.random() * (i + 1));
+                const tmp = points[i];
+                points[i] = points[j];
+                points[j] = tmp;
+            }
+
+            if (points.length > 0 && particleData.length > 0) {
+                for (let i = 0; i < particleData.length; i++) {
+                    const pt = points[i % points.length];
+                    const p = particleData[i];
+                    p.nx = pt.x + (Math.random() - 0.5) * 0.03;
+                    p.ny = pt.y + (Math.random() - 0.5) * 0.03;
+                    p.nz = pt.z + (Math.random() - 0.5) * 0.06;
+                }
+            }
+        }
+
+        /**
+         * Creates ambient floating sparkle particles that twinkle around "Nagma"
+         */
+        function buildNagmaSparkles() {
+            if (nagmaSparkles) {
+                roseGroup.remove(nagmaSparkles);
+                nagmaSparkles.geometry.dispose();
+                nagmaSparkles.material.dispose();
+            }
+
+            sparkleData = [];
+            const count = 140;
+            const positions = new Float32Array(count * 3);
+            const colors = new Float32Array(count * 3);
+            const baseColors = [];
+
+            const sparklePalette = [
+                new THREE.Color('#ffffff'),
+                new THREE.Color('#ffe5ec'),
+                new THREE.Color('#ffd166'),
+                new THREE.Color('#ff8fa3')
+            ];
+
+            for (let i = 0; i < count; i++) {
+                const bx = (Math.random() - 0.5) * 11.4;
+                const by = (Math.random() - 0.5) * 3.4 - 0.15;
+                const bz = (Math.random() - 0.5) * 1.4;
+
+                positions[i * 3] = bx;
+                positions[i * 3 + 1] = by;
+                positions[i * 3 + 2] = bz;
+
+                const col = sparklePalette[Math.floor(Math.random() * sparklePalette.length)].clone();
+                baseColors.push(col);
+                colors[i * 3] = 0;
+                colors[i * 3 + 1] = 0;
+                colors[i * 3 + 2] = 0;
+
+                sparkleData.push({
+                    bx, by, bz,
+                    baseColor: col,
+                    phase: Math.random() * Math.PI * 2,
+                    twinkleSpeed: 3.5 + Math.random() * 5.0,
+                    driftSpeed: 0.4 + Math.random() * 0.8,
+                    driftRadius: 0.12 + Math.random() * 0.25
+                });
+            }
+
+            const geometry = new THREE.BufferGeometry();
+            geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+            geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+
+            const material = new THREE.PointsMaterial({
+                size: 0.18,
+                map: createParticleTexture(),
+                vertexColors: true,
+                transparent: true,
+                opacity: 1.0,
+                depthWrite: false,
+                blending: THREE.AdditiveBlending,
+                sizeAttenuation: true
+            });
+
+            nagmaSparkles = new THREE.Points(geometry, material);
+            nagmaSparkles.frustumCulled = false;
+            roseGroup.add(nagmaSparkles);
+        }
+
+        /**
+         * Generates glowing 3D particle text "I Love You" right below the rose stem
+         */
+        function buildTextParticles() {
+            if (textPoints) {
+                scene.remove(textPoints);
+                textPoints.geometry.dispose();
+                textPoints.material.dispose();
+            }
+
+            textParticleData = [];
+            const canvas = document.createElement('canvas');
+            canvas.width = 1024;
+            canvas.height = 256;
+            const ctx = canvas.getContext('2d');
+
+            ctx.fillStyle = '#000000';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            ctx.fillStyle = '#ffffff';
+            ctx.font = 'italic bold 114px Georgia, "Times New Roman", serif';
             ctx.textAlign = 'center';
             ctx.textBaseline = 'middle';
             ctx.fillText('I Love You', canvas.width / 2, canvas.height / 2);
@@ -395,42 +622,35 @@
             const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
             const positions = [];
             const colors = [];
-            textParticleData = [];
+            const tempColor = new THREE.Color();
 
-            // Responsive scaling so the text fits cleanly inside both mobile and desktop frames
-            const isPortrait = window.innerHeight > window.innerWidth;
-            const scaleX = isPortrait ? 0.0068 : 0.0085;
-            const scaleY = isPortrait ? 0.0068 : 0.0085;
-            const offsetY = -5.65; // Positioned clearly inside the frame beneath the stem
-
-            // Sample lit pixels to form a dense, luminous 3D particle inscription
-            for (let py = 0; py < canvas.height; py += 2) {
-                for (let px = 0; px < canvas.width; px += 2) {
-                    const idx = (py * canvas.width + px) * 4;
+            const step = 3;
+            for (let y = 0; y < canvas.height; y += step) {
+                for (let x = 0; x < canvas.width; x += step) {
+                    const idx = (y * canvas.width + x) * 4;
                     const brightness = imgData[idx];
+                    if (brightness > 110) {
+                        const tx = ((x - canvas.width / 2) / canvas.width) * 10.2;
+                        const ty = -((y - canvas.height / 2) / canvas.height) * 2.55 - 4.35;
+                        const tz = (Math.random() - 0.5) * 0.18;
 
-                    if (brightness > 90) {
-                        const normalizedX = (px - canvas.width / 2) / (canvas.width / 2); // -1 to 1
-                        const tx = (px - canvas.width / 2) * scaleX + (Math.random() - 0.5) * 0.025;
-                        const ty = offsetY - (py - canvas.height / 2) * scaleY + (Math.random() - 0.5) * 0.025;
-                        // Subtle gentle 3D arc so the text wraps gracefully in space
-                        const tz = (Math.random() - 0.5) * 0.14 - Math.pow(normalizedX, 2) * 0.35;
-
-                        const sx = tx + (Math.random() - 0.5) * 9.0;
-                        const sy = ty - 3.0 + (Math.random() - 0.5) * 6.0;
-                        const sz = tz + (Math.random() - 0.5) * 9.0;
+                        const sx = tx + (Math.random() - 0.5) * 14;
+                        const sy = ty - 3 - Math.random() * 8;
+                        const sz = tz + (Math.random() - 0.5) * 14;
 
                         positions.push(sx, sy, sz);
 
-                        const col = palette.edge.clone().lerp(palette.tip, 0.45 + Math.random() * 0.45);
-                        colors.push(col.r, col.g, col.b);
+                        const gradT = x / canvas.width;
+                        const waveT = 0.5 + 0.5 * Math.sin(gradT * Math.PI * 2);
+                        tempColor.lerpColors(PALETTE.mid, PALETTE.edge, 0.35 + waveT * 0.65);
+                        tempColor.lerp(new THREE.Color('#ffffff'), 0.22);
+
+                        colors.push(tempColor.r, tempColor.g, tempColor.b);
 
                         textParticleData.push({
-                            tx, ty, tz,
                             sx, sy, sz,
-                            normalizedX,
-                            phase: Math.random() * Math.PI * 2,
-                            speed: 1.0 + Math.random() * 1.4
+                            tx, ty, tz,
+                            phase: (x / canvas.width) * Math.PI * 4 + Math.random() * 0.5
                         });
                     }
                 }
@@ -441,8 +661,8 @@
             geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
 
             const material = new THREE.PointsMaterial({
-                size: 0.095,
-                map: createGlowTexture(),
+                size: 0.088,
+                map: createParticleTexture(),
                 vertexColors: true,
                 transparent: true,
                 opacity: 0.95,
@@ -452,38 +672,27 @@
             });
 
             textPoints = new THREE.Points(geometry, material);
-            // Add directly to scene so the text stays upright and readable while the rose spins
+            textPoints.frustumCulled = false;
             scene.add(textPoints);
         }
 
         /**
-         * Builds ambient floating background stardust particles
+         * Creates ambient floating background stardust particles
          */
-        function buildBackgroundStars() {
-            const starCount = 450;
+        function buildStarfield() {
+            const starCount = 320;
             const positions = new Float32Array(starCount * 3);
             const colors = new Float32Array(starCount * 3);
 
             for (let i = 0; i < starCount; i++) {
                 positions[i * 3] = (Math.random() - 0.5) * 45;
-                positions[i * 3 + 1] = (Math.random() - 0.5) * 45;
-                positions[i * 3 + 2] = (Math.random() - 0.5) * 45;
+                positions[i * 3 + 1] = (Math.random() - 0.5) * 35;
+                positions[i * 3 + 2] = (Math.random() - 0.5) * 35 - 5;
 
                 const shade = 0.35 + Math.random() * 0.65;
-                const tint = Math.random();
-                if (tint < 0.25) {
-                    colors[i * 3] = shade;
-                    colors[i * 3 + 1] = shade * 0.65;
-                    colors[i * 3 + 2] = shade * 0.75;
-                } else if (tint < 0.45) {
-                    colors[i * 3] = shade * 0.65;
-                    colors[i * 3 + 1] = shade;
-                    colors[i * 3 + 2] = shade * 0.85;
-                } else {
-                    colors[i * 3] = shade * 0.85;
-                    colors[i * 3 + 1] = shade * 0.9;
-                    colors[i * 3 + 2] = shade;
-                }
+                colors[i * 3] = shade;
+                colors[i * 3 + 1] = shade * 0.95;
+                colors[i * 3 + 2] = shade;
             }
 
             const geometry = new THREE.BufferGeometry();
@@ -491,11 +700,11 @@
             geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
 
             const material = new THREE.PointsMaterial({
-                size: 0.14,
-                map: createGlowTexture(),
+                size: 0.11,
+                map: createParticleTexture(),
                 vertexColors: true,
                 transparent: true,
-                opacity: 0.65,
+                opacity: 0.55,
                 depthWrite: false,
                 blending: THREE.AdditiveBlending
             });
@@ -505,77 +714,107 @@
         }
 
         /**
-         * Initialize Scene, Camera, Renderer, and Event Listeners
+         * Toggles between the 3D Rose (zoomed out) and "Nagma" particle text (zoomed in)
          */
-        function init() {
-            const container = document.getElementById('canvas-container');
+        function toggleNagmaMorph() {
+            const isPortrait = window.innerHeight > window.innerWidth;
+            const hintEl = document.getElementById('tap-hint');
 
-            scene = new THREE.Scene();
-            scene.fog = new THREE.FogExp2(0x020306, 0.018);
+            if (!isNagmaRevealed) {
+                isNagmaRevealed = true;
+                autoRotate = false;
 
-            camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 100);
-            camera.position.set(0, 0.5, currentZoom);
+                targetRotationX = 0;
+                targetRotationY = 0;
+                targetZoom = isPortrait ? 16.2 : 13.8;
 
-            renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-            renderer.setSize(window.innerWidth, window.innerHeight);
-            renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-            renderer.setClearColor(0x020306, 1);
-            container.appendChild(renderer.domElement);
+                if (hintEl) hintEl.textContent = 'Tap Nagma';
 
-            roseGroup = new THREE.Group();
-            roseGroup.position.y = 0.8;
-            scene.add(roseGroup);
+                if (textParticleData && textParticleData.length > 0) {
+                    for (let i = 0; i < textParticleData.length; i++) {
+                        textParticleData[i].ty += 2.2;
+                    }
+                }
+            } else {
+                isNagmaRevealed = false;
+                autoRotate = true;
 
-            buildRoseGeometry();
-            buildLoveTextParticles();
-            buildBackgroundStars();
+                targetRotationX = 0.25;
+                targetZoom = isPortrait ? 19.6 : 15.2;
 
-            setupInteractions();
+                if (hintEl) hintEl.textContent = 'Tap rose';
+
+                if (textParticleData && textParticleData.length > 0) {
+                    for (let i = 0; i < textParticleData.length; i++) {
+                        textParticleData[i].ty -= 2.2;
+                    }
+                }
+            }
         }
 
         /**
-         * Mouse, Touch, and Window Resize Event Listeners
+         * Sets up unified Pointer & Touch Interaction Controls
          */
-        function setupInteractions() {
-            const domElement = renderer.domElement;
+        function setupInteractions(targetEl) {
+            let activePointerId = null;
 
-            // Mouse Drag Rotation
-            domElement.addEventListener('mousedown', (e) => {
-                isDragging = true;
-                previousMousePosition = { x: e.clientX, y: e.clientY };
+            targetEl.addEventListener('pointerdown', (e) => {
+                if (e.isPrimary) {
+                    activePointerId = e.pointerId;
+                    isDragging = true;
+                    pointerDownPos = { x: e.clientX, y: e.clientY };
+                    previousMousePosition = { x: e.clientX, y: e.clientY };
+                }
             });
 
-            window.addEventListener('mousemove', (e) => {
-                if (!isDragging) return;
+            window.addEventListener('pointermove', (e) => {
+                if (!isDragging || e.pointerId !== activePointerId) return;
                 const deltaX = e.clientX - previousMousePosition.x;
                 const deltaY = e.clientY - previousMousePosition.y;
 
-                targetRotationY += deltaX * 0.007;
-                targetRotationX += deltaY * 0.007;
-                targetRotationX = Math.max(-Math.PI / 2.2, Math.min(Math.PI / 2.2, targetRotationX));
+                // Only rotate when moved past a small tap threshold
+                const totalMove = Math.hypot(e.clientX - pointerDownPos.x, e.clientY - pointerDownPos.y);
+                if (totalMove > 8) {
+                    targetRotationY += deltaX * 0.008;
+                    targetRotationX += deltaY * 0.008;
+                    targetRotationX = Math.max(-0.85, Math.min(1.15, targetRotationX));
+                }
 
                 previousMousePosition = { x: e.clientX, y: e.clientY };
             });
 
-            window.addEventListener('mouseup', () => {
-                isDragging = false;
+            window.addEventListener('pointerup', (e) => {
+                if (isDragging && e.pointerId === activePointerId) {
+                    const moveDist = Math.hypot(e.clientX - pointerDownPos.x, e.clientY - pointerDownPos.y);
+                    if (moveDist <= 22) {
+                        toggleNagmaMorph();
+                    }
+                }
+                if (e.pointerId === activePointerId) {
+                    isDragging = false;
+                    activePointerId = null;
+                }
             });
 
-            // Mouse Wheel Zoom (only when holding Ctrl/Cmd so regular page scrolling works naturally)
-            domElement.addEventListener('wheel', (e) => {
+            window.addEventListener('pointercancel', (e) => {
+                if (e.pointerId === activePointerId) {
+                    isDragging = false;
+                    activePointerId = null;
+                }
+            });
+
+            // Only intercept wheel zoom when Ctrl/Meta is held so normal page scrolling works
+            targetEl.addEventListener('wheel', (e) => {
                 if (e.ctrlKey || e.metaKey) {
                     e.preventDefault();
-                    targetZoom += e.deltaY * 0.025;
-                    targetZoom = Math.max(7.5, Math.min(34, targetZoom));
+                    targetZoom += e.deltaY * 0.015;
+                    targetZoom = Math.max(9.5, Math.min(34, targetZoom));
                 }
             }, { passive: false });
 
-            // Touch Drag & Pinch-to-Zoom
-            domElement.addEventListener('touchstart', (e) => {
-                if (e.touches.length === 1) {
-                    isDragging = true;
-                    previousMousePosition = { x: e.touches[0].clientX, y: e.touches[0].clientY };
-                } else if (e.touches.length === 2) {
+            // Two-finger Pinch-to-Zoom on Touchscreens
+            targetEl.addEventListener('touchstart', (e) => {
+                if (e.touches.length === 2) {
                     isDragging = false;
                     const dx = e.touches[0].clientX - e.touches[1].clientX;
                     const dy = e.touches[0].clientY - e.touches[1].clientY;
@@ -583,49 +822,41 @@
                 }
             }, { passive: true });
 
-            domElement.addEventListener('touchmove', (e) => {
-                if (e.touches.length === 1 && isDragging) {
-                    const deltaX = e.touches[0].clientX - previousMousePosition.x;
-                    const deltaY = e.touches[0].clientY - previousMousePosition.y;
-
-                    targetRotationY += deltaX * 0.008;
-                    targetRotationX += deltaY * 0.008;
-                    targetRotationX = Math.max(-Math.PI / 2.2, Math.min(Math.PI / 2.2, targetRotationX));
-
-                    previousMousePosition = { x: e.touches[0].clientX, y: e.touches[0].clientY };
-                } else if (e.touches.length === 2 && initialPinchDistance !== null) {
+            targetEl.addEventListener('touchmove', (e) => {
+                if (e.touches.length === 2 && initialPinchDistance !== null) {
                     const dx = e.touches[0].clientX - e.touches[1].clientX;
                     const dy = e.touches[0].clientY - e.touches[1].clientY;
-                    const currentDistance = Math.hypot(dx, dy);
-                    const diff = initialPinchDistance - currentDistance;
+                    const currentDist = Math.hypot(dx, dy);
+                    const diff = initialPinchDistance - currentDist;
 
-                    targetZoom += diff * 0.035;
-                    targetZoom = Math.max(7.5, Math.min(34, targetZoom));
-                    initialPinchDistance = currentDistance;
+                    targetZoom += diff * 0.045;
+                    targetZoom = Math.max(9.5, Math.min(34, targetZoom));
+                    initialPinchDistance = currentDist;
                 }
             }, { passive: true });
 
-            domElement.addEventListener('touchend', () => {
-                isDragging = false;
+            targetEl.addEventListener('touchend', () => {
                 initialPinchDistance = null;
-            });
-
-            // Responsive Resize
-            window.addEventListener('resize', () => {
-                camera.aspect = window.innerWidth / window.innerHeight;
-                camera.updateProjectionMatrix();
-                renderer.setSize(window.innerWidth, window.innerHeight);
-
-                if (textPoints) {
-                    const isPortrait = window.innerHeight > window.innerWidth;
-                    const scaleRatio = isPortrait ? 0.85 : 1.0;
-                    textPoints.scale.set(scaleRatio, scaleRatio, 1);
-                }
             });
         }
 
         /**
-         * Smooth Cubic Out Easing for Blooming Effect
+         * Handles Responsive Window Resizing
+         */
+        function onWindowResize() {
+            const container = document.getElementById('canvas-container');
+            if (!container || !renderer || !camera) return;
+            camera.aspect = container.clientWidth / container.clientHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(container.clientWidth, container.clientHeight);
+            const isPortrait = container.clientHeight > container.clientWidth;
+            targetZoom = isNagmaRevealed
+                ? (isPortrait ? 16.2 : 13.8)
+                : (isPortrait ? 19.6 : 15.2);
+        }
+
+        /**
+         * Easing Function for Smooth Blooming & Morphing
          */
         function easeOutCubic(x) {
             return 1 - Math.pow(1 - x, 3);
@@ -639,33 +870,130 @@
 
             const elapsedTime = clock.getElapsedTime();
 
-            // Advance bloom assembly animation
+            // Advance bloom animation smoothly from 0 to 1
             if (bloomProgress < 1) {
                 bloomProgress = Math.min(1, bloomProgress + 0.0085);
             }
+            const easedBloom = easeOutCubic(bloomProgress);
 
-            // Update Rose Particle Positions (Bloom + Living Shimmer)
+            // Advance or reverse morph transition smoothly
+            if (isNagmaRevealed && morphProgress < 1) {
+                morphProgress = Math.min(1, morphProgress + 0.014);
+            } else if (!isNagmaRevealed && morphProgress > 0) {
+                morphProgress = Math.max(0, morphProgress - 0.014);
+            }
+            const morphEase = easeOutCubic(morphProgress);
+
+            // Update Rose Particle Positions (Bloom + Morph to "Nagma" + Living Shimmer)
             const posAttr = rosePoints.geometry.attributes.position;
             const posArray = posAttr.array;
+            const colorAttr = rosePoints.geometry.attributes.color;
+            const colorArray = colorAttr.array;
 
             for (let i = 0; i < particleData.length; i++) {
                 const p = particleData[i];
 
-                // Stagger assembly slightly by layer so stem/inner bud form smoothly
-                const staggeredProgress = Math.max(0, Math.min(1, (bloomProgress * 1.25) - p.layerT * 0.2));
-                const ease = easeOutCubic(staggeredProgress);
+                // Interpolate from scattered cloud to rose target
+                let baseX = p.sx + (p.tx - p.sx) * easedBloom;
+                let baseY = p.sy + (p.ty - p.sy) * easedBloom;
+                let baseZ = p.sz + (p.tz - p.sz) * easedBloom;
 
-                // Subtle living organic shimmer
-                const shimmerAmp = (p.partType === 'petal' ? 0.024 : 0.014) * ease;
+                // Interpolate from rose target to "Nagma" text target when clicked
+                if (morphEase > 0) {
+                    const swirlAngle = (1 - morphEase) * morphEase * 3.5;
+                    const midX = baseX + (p.nx - baseX) * morphEase;
+                    const midZ = baseZ + (p.nz - baseZ) * morphEase;
+
+                    baseX = midX * Math.cos(swirlAngle) - midZ * Math.sin(swirlAngle);
+                    baseZ = midX * Math.sin(swirlAngle) + midZ * Math.cos(swirlAngle);
+                    baseY = baseY + (p.ny - baseY) * morphEase;
+                } else {
+                    // Graceful spiraling bloom & gentle wind sway when in rose state
+                    const bloomSpin = (1 - easedBloom) * 2.4;
+                    const cSpin = Math.cos(bloomSpin);
+                    const sSpin = Math.sin(bloomSpin);
+                    const rx = baseX * cSpin - baseZ * sSpin;
+                    const rz = baseX * sSpin + baseZ * cSpin;
+                    baseX = rx;
+                    baseZ = rz;
+
+                    if (p.partType === 'petal') {
+                        const pulse = 1 + Math.sin(elapsedTime * 1.6 - p.layerT * 3.2) * 0.022 * easedBloom;
+                        baseX *= pulse;
+                        baseZ *= pulse;
+                    } else if (p.partType === 'leaf') {
+                        baseY += Math.sin(elapsedTime * 1.4 + p.phase * 0.3) * 0.03 * easedBloom;
+                    }
+                }
+
+                // Gentle organic breathing/shimmering motion
+                const shimmerAmp = (0.014 + (1 - easedBloom) * 0.16) * (1 - morphEase * 0.45);
                 const offsetX = Math.sin(elapsedTime * p.speed + p.phase) * shimmerAmp;
                 const offsetY = Math.cos(elapsedTime * (p.speed * 0.9) + p.phase) * shimmerAmp;
-                const offsetZ = Math.sin(elapsedTime * (p.speed * 1.1) + p.phase * 1.3) * shimmerAmp;
+                const offsetZ = Math.sin(elapsedTime * (p.speed * 1.1) + p.phase) * shimmerAmp;
 
-                posArray[i * 3]     = p.sx + (p.tx - p.sx) * ease + offsetX;
-                posArray[i * 3 + 1] = p.sy + (p.ty - p.sy) * ease + offsetY;
-                posArray[i * 3 + 2] = p.sz + (p.tz - p.sz) * ease + offsetZ;
+                posArray[i * 3]     = baseX + offsetX;
+                posArray[i * 3 + 1] = baseY + offsetY;
+                posArray[i * 3 + 2] = baseZ + offsetZ;
+
+                // Smoothly blend stem/leaf/sepal colors between emerald green (rose) and glowing crimson-pink (Nagma)
+                if (p.partType === 'stem' || p.partType === 'leaf' || p.partType === 'sepal') {
+                    colorArray[i * 3]     = p.r0 + (1.0 - p.r0) * morphEase;
+                    colorArray[i * 3 + 1] = p.g0 + (0.28 - p.g0) * morphEase;
+                    colorArray[i * 3 + 2] = p.b0 + (0.45 - p.b0) * morphEase;
+                }
+
+                // Add glittering golden-white sparkles across the letters of "Nagma"
+                if (morphEase > 0.05) {
+                    const glintWave = Math.sin(elapsedTime * (4.2 + p.speed * 2.5) + p.phase * 3.1);
+                    const sweepWave = Math.sin(p.nx * 0.9 - elapsedTime * 3.0);
+                    const sparkleBoost = Math.pow(Math.max(0, glintWave * 0.7 + sweepWave * 0.3), 7) * morphEase;
+
+                    if (sparkleBoost > 0.01) {
+                        colorArray[i * 3]     = Math.min(1.8, colorArray[i * 3] + sparkleBoost * 1.1);
+                        colorArray[i * 3 + 1] = Math.min(1.8, colorArray[i * 3 + 1] + sparkleBoost * 0.95);
+                        colorArray[i * 3 + 2] = Math.min(1.8, colorArray[i * 3 + 2] + sparkleBoost * 0.85);
+                    } else if (p.partType === 'petal') {
+                        // Restore crisp petal colors when not flashing
+                        colorArray[i * 3]     = p.r0;
+                        colorArray[i * 3 + 1] = p.g0;
+                        colorArray[i * 3 + 2] = p.b0;
+                    }
+                } else if (p.partType === 'petal') {
+                    colorArray[i * 3]     = p.r0;
+                    colorArray[i * 3 + 1] = p.g0;
+                    colorArray[i * 3 + 2] = p.b0;
+                }
             }
             posAttr.needsUpdate = true;
+            colorAttr.needsUpdate = true;
+
+            // Update Ambient Floating Sparkles around "Nagma"
+            if (nagmaSparkles) {
+                nagmaSparkles.visible = morphEase > 0.02;
+                if (nagmaSparkles.visible) {
+                    const spPos = nagmaSparkles.geometry.attributes.position.array;
+                    const spCol = nagmaSparkles.geometry.attributes.color.array;
+
+                    for (let i = 0; i < sparkleData.length; i++) {
+                        const sp = sparkleData[i];
+                        const rise = ((elapsedTime * sp.driftSpeed + sp.phase) % 2.4) - 1.2;
+                        spPos[i * 3]     = sp.bx + Math.cos(elapsedTime * sp.driftSpeed + sp.phase) * sp.driftRadius;
+                        spPos[i * 3 + 1] = sp.by + rise * 0.45;
+                        spPos[i * 3 + 2] = sp.bz + Math.sin(elapsedTime * sp.driftSpeed + sp.phase) * sp.driftRadius;
+
+                        // Sharp twinkling flash curve
+                        const twinkle = Math.pow(0.5 + 0.5 * Math.sin(elapsedTime * sp.twinkleSpeed + sp.phase), 5);
+                        const intensity = twinkle * morphEase * 1.4;
+
+                        spCol[i * 3]     = sp.baseColor.r * intensity;
+                        spCol[i * 3 + 1] = sp.baseColor.g * intensity;
+                        spCol[i * 3 + 2] = sp.baseColor.b * intensity;
+                    }
+                    nagmaSparkles.geometry.attributes.position.needsUpdate = true;
+                    nagmaSparkles.geometry.attributes.color.needsUpdate = true;
+                }
+            }
 
             // Update "I Love You" Text Particle Positions (Coalesce + Gentle Wave Shimmer)
             if (textPoints) {
@@ -674,44 +1002,50 @@
 
                 for (let i = 0; i < textParticleData.length; i++) {
                     const tp = textParticleData[i];
-                    const staggeredProgress = Math.max(0, Math.min(1, (bloomProgress * 1.2) - 0.15));
-                    const ease = easeOutCubic(staggeredProgress);
+                    const bx = tp.sx + (tp.tx - tp.sx) * easedBloom;
+                    const by = tp.sy + (tp.ty - tp.sy) * easedBloom;
+                    const bz = tp.sz + (tp.tz - tp.sz) * easedBloom;
 
-                    const shimmerAmp = 0.016 * ease;
-                    const waveY = Math.sin(elapsedTime * 1.8 + tp.normalizedX * 3.0) * 0.035 * ease;
-                    const offsetX = Math.sin(elapsedTime * tp.speed + tp.phase) * shimmerAmp;
-                    const offsetY = Math.cos(elapsedTime * tp.speed + tp.phase) * shimmerAmp + waveY;
-                    const offsetZ = Math.sin(elapsedTime * (tp.speed * 1.1) + tp.phase) * shimmerAmp;
+                    const waveY = Math.sin(elapsedTime * 1.8 + tp.phase) * 0.028 * easedBloom;
+                    const waveZ = Math.cos(elapsedTime * 1.5 + tp.phase) * 0.025 * easedBloom;
 
-                    textPosArray[i * 3]     = tp.sx + (tp.tx - tp.sx) * ease + offsetX;
-                    textPosArray[i * 3 + 1] = tp.sy + (tp.ty - tp.sy) * ease + offsetY;
-                    textPosArray[i * 3 + 2] = tp.sz + (tp.tz - tp.sz) * ease + offsetZ;
+                    textPosArray[i * 3]     = bx;
+                    textPosArray[i * 3 + 1] = by + waveY;
+                    textPosArray[i * 3 + 2] = bz + waveZ;
                 }
                 textPosAttr.needsUpdate = true;
-
-                // Keep text floating gently in sync with the rose without spinning
-                textPoints.position.y = Math.sin(elapsedTime * 1.1) * 0.15;
+                textPoints.position.y = Math.sin(elapsedTime * 1.1) * 0.08;
             }
 
-            // Gentle floating breath & auto-rotation for the rose
-            if (autoRotate && !isDragging) {
+            // Smooth Camera & Rose Group Rotation
+            if (autoRotate && !isDragging && !isNagmaRevealed) {
                 targetRotationY += 0.0045;
             }
 
-            currentRotationX += (targetRotationX - currentRotationX) * 0.08;
-            currentRotationY += (targetRotationY - currentRotationY) * 0.08;
+            currentRotationX += (targetRotationX - currentRotationX) * 0.07;
+            currentRotationY += (targetRotationY - currentRotationY) * 0.07;
             currentZoom += (targetZoom - currentZoom) * 0.08;
+
+            // Smoothly normalize rotation angle when morphing to "Nagma" so text always faces forward
+            if (isNagmaRevealed) {
+                const twoPi = Math.PI * 2;
+                currentRotationY = ((currentRotationY + Math.PI) % twoPi + twoPi) % twoPi - Math.PI;
+                targetRotationY = 0;
+                rosePoints.rotation.y += (0 - rosePoints.rotation.y) * 0.1;
+                roseGroup.position.y = 0.65 + Math.sin(elapsedTime * 1.1) * 0.08;
+            } else {
+                roseGroup.position.y = 1.85 + Math.sin(elapsedTime * 1.1) * 0.12;
+                rosePoints.rotation.y = Math.sin(elapsedTime * 0.6) * 0.06;
+            }
+            roseGroup.scale.set(1.12, 1.12, 1.12);
 
             roseGroup.rotation.x = currentRotationX;
             roseGroup.rotation.y = currentRotationY;
-            roseGroup.position.y = 0.8 + Math.sin(elapsedTime * 1.1) * 0.15;
 
             camera.position.z = currentZoom;
 
-            // Slow drift of background stars
             if (starPoints) {
-                starPoints.rotation.y = elapsedTime * 0.025;
-                starPoints.rotation.x = Math.sin(elapsedTime * 0.015) * 0.1;
+                starPoints.rotation.y = elapsedTime * 0.015;
             }
 
             renderer.render(scene, camera);
