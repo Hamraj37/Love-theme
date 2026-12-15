@@ -60,18 +60,18 @@
 </head>
 <body class="relative">
 
-    <!-- Subtle Ambient Background Love Quote with Particle Effect -->
-    <div id="love-quote-wrapper" class="pointer-events-none fixed inset-x-0 bottom-5 sm:bottom-7 flex flex-col items-center justify-center px-6 z-0">
+    <!-- WebGL Canvas Container -->
+    <div id="canvas-container" class="relative z-10 w-full h-screen"></div>
+
+    <!-- Ambient Love Quote on Same Layer as Scene -->
+    <div id="love-quote-wrapper" class="pointer-events-none fixed inset-x-0 bottom-5 sm:bottom-7 flex flex-col items-center justify-center px-6 z-10">
         <div class="relative flex items-center justify-center max-w-2xl w-full">
             <canvas id="quote-particle-canvas" class="pointer-events-none absolute -inset-x-8 -inset-y-6 w-[calc(100%+4rem)] h-[calc(100%+3rem)]"></canvas>
-            <p id="love-quote-container" class="relative text-center italic font-serif text-sm sm:text-base md:text-lg tracking-wide text-rose-200/45 drop-shadow-[0_0_14px_rgba(255,77,109,0.45)]">
+            <p id="love-quote-container" class="relative text-center italic font-serif text-sm sm:text-base md:text-lg tracking-wide text-rose-200/75 drop-shadow-[0_0_14px_rgba(255,77,109,0.55)]">
                 "In all the world, there is no heart for me like yours."
             </p>
         </div>
     </div>
-
-    <!-- WebGL Canvas Container (Layered above background quotes) -->
-    <div id="canvas-container" class="relative z-10 w-full h-screen"></div>
 
     <!-- Audio Player & Subtle Music Control -->
     <audio id="bg-music" src="https://github.com/Hamraj37/Love-theme/raw/refs/heads/main/Music/music.mp3" loop preload="auto"></audio>
