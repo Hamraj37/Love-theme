@@ -73,6 +73,16 @@
     <!-- WebGL Canvas Container (Layered above background quotes) -->
     <div id="canvas-container" class="relative z-10 w-full h-screen"></div>
 
+    <!-- Audio Player & Subtle Music Control -->
+    <audio id="bg-music" src="https://github.com/Hamraj37/Love-theme/raw/refs/heads/main/Music/music.mp3" loop preload="auto"></audio>
+
+    <div id="music-controls" class="fixed top-4 right-4 z-20 flex items-center gap-2">
+        <button id="toggle-music-btn" type="button" title="Play / Pause Music"
+            class="px-3 py-1.5 rounded-full bg-rose-950/40 hover:bg-rose-900/60 border border-rose-400/25 text-rose-200/80 text-xs backdrop-blur-md transition-all cursor-pointer">
+            🔇 Tap to Play
+        </button>
+    </div>
+
     <script>
         /**
          * Global Scene, Camera, Renderer, and Animation State
@@ -98,6 +108,10 @@
         let targetZoom = 15.2;
         let currentZoom = 15.2;
         let initialPinchDistance = null;
+
+        // Remote Music Track & Audio State
+        const MUSIC_URL = 'https://github.com/Hamraj37/Love-theme/raw/refs/heads/main/Music/music.mp3';
+        let isMusicPlaying = false;
 
         // Color Palette matching the rich luminous crimson petals & emerald foliage
         const PALETTE = {
@@ -175,8 +189,58 @@
             // Setup Mouse & Touch Controls
             setupInteractions(renderer.domElement);
 
+            // Setup Music Playback from GitHub URL
+            setupMusicPlayer();
+
             // Window Resize Handler
             window.addEventListener('resize', onWindowResize, false);
+        }
+
+        /**
+         * Configures music playback from the remote GitHub MP3 URL on tap.
+         */
+        function setupMusicPlayer() {
+            const audioEl = document.getElementById('bg-music');
+            const toggleBtn = document.getElementById('toggle-music-btn');
+
+            if (!audioEl || !toggleBtn) return;
+
+            audioEl.src = MUSIC_URL;
+
+            function updateMusicUI() {
+                if (isMusicPlaying && !audioEl.paused) {
+                    toggleBtn.textContent = '🎶 Playing';
+                    toggleBtn.classList.add('border-rose-400/60', 'text-rose-100');
+                } else {
+                    toggleBtn.textContent = '🔇 Tap to Play';
+                    toggleBtn.classList.remove('border-rose-400/60', 'text-rose-100');
+                }
+            }
+
+            // Expose tap-to-play trigger for canvas taps
+            window.triggerMusicOnTap = async function () {
+                if (isMusicPlaying && !audioEl.paused) return;
+
+                try {
+                    await audioEl.play();
+                    isMusicPlaying = true;
+                    updateMusicUI();
+                } catch (err) {
+                    isMusicPlaying = false;
+                    updateMusicUI();
+                }
+            };
+
+            toggleBtn.addEventListener('click', async (e) => {
+                e.stopPropagation();
+                if (isMusicPlaying && !audioEl.paused) {
+                    audioEl.pause();
+                    isMusicPlaying = false;
+                    updateMusicUI();
+                } else {
+                    await window.triggerMusicOnTap();
+                }
+            });
         }
 
         /**
@@ -919,6 +983,9 @@
                 if (isDragging && e.pointerId === activePointerId) {
                     const moveDist = Math.hypot(e.clientX - pointerDownPos.x, e.clientY - pointerDownPos.y);
                     if (moveDist <= 22) {
+                        if (window.triggerMusicOnTap) {
+                            window.triggerMusicOnTap();
+                        }
                         toggleNagmaMorph();
                     }
                 }
