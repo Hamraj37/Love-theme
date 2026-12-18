@@ -98,7 +98,10 @@
          * Global Scene, Camera, Renderer, and Animation State
          */
         let scene, camera, renderer, clock;
-        let roseGroup, rosePoints, textPoints, starPoints, nagmaSparkles;
+        let roseGroup, roseMeshGroup, rosePoints, textPoints, starPoints, nagmaSparkles;
+        let solidPetalData = [];
+        let solidRoseMaterials = [];
+        let roseHeartLight = null;
         let fireflyPoints, fallingPetalsGroup, tapBurstPoints;
         let particleData = [];
         let textParticleData = [];
@@ -119,9 +122,9 @@
         let morphProgress = 0;
         let pointerDownPos = { x: 0, y: 0 };
         let previousMousePosition = { x: 0, y: 0 };
-        let targetRotationX = 0.25;
+        let targetRotationX = 0.42;
         let targetRotationY = 0.0;
-        let currentRotationX = 0.25;
+        let currentRotationX = 0.42;
         let currentRotationY = 0.0;
         let dragVelocityX = 0;
         let dragVelocityY = 0;
@@ -133,34 +136,41 @@
         const MUSIC_URL = 'https://github.com/Hamraj37/Love-theme/raw/refs/heads/main/Music/music.mp3';
         let isMusicPlaying = false;
 
-        // Color Palette matching the rich luminous crimson petals & emerald foliage
+        // Vivid luminous palette for pure glowing particle rose & emerald foliage
         const PALETTE = {
-            core: new THREE.Color('#7a0019'),      // Deep ruby inner shadow
-            mid: new THREE.Color('#e01138'),       // Rich glowing crimson rose
-            edge: new THREE.Color('#ff5c7c'),      // Luminous scarlet-pink rim highlight
-            stemDark: new THREE.Color('#0c4a32'),  // Deep forest green
-            stemLight: new THREE.Color('#27c47a')  // Glowing emerald green highlight
+            core: new THREE.Color('#9e0828'),      // Rich luminous ruby inner cup
+            mid: new THREE.Color('#f51c48'),       // Vivid glowing crimson rose
+            edge: new THREE.Color('#ff6b90'),      // Bright scarlet-pink rim highlight
+            rimGlow: new THREE.Color('#ffe0e8'),   // Luminous blush-white lip sheen
+            stemDark: new THREE.Color('#115e3d'),  // Rich forest green
+            stemLight: new THREE.Color('#3af096')  // Bright emerald green highlight
         };
 
         /**
-         * Generates a soft radial glowing particle sprite on an offscreen canvas
+         * Generates a bright pure-white radial particle sprite with a rich luminous glow halo
+         * (neutral RGB preserves vivid crimson petals and bright emerald foliage under vertexColors)
          */
         function createParticleTexture() {
+            const size = 128;
             const canvas = document.createElement('canvas');
-            canvas.width = 64;
-            canvas.height = 64;
+            canvas.width = size;
+            canvas.height = size;
             const ctx = canvas.getContext('2d');
+            const c = size * 0.5;
 
-            const gradient = ctx.createRadialGradient(32, 32, 0, 32, 32, 32);
-            gradient.addColorStop(0.0, 'rgba(255, 255, 255, 1.0)');
-            gradient.addColorStop(0.28, 'rgba(255, 240, 245, 0.92)');
-            gradient.addColorStop(0.6, 'rgba(255, 190, 205, 0.36)');
-            gradient.addColorStop(1.0, 'rgba(0, 0, 0, 0.0)');
+            const gradient = ctx.createRadialGradient(c, c, 0, c, c, c);
+            gradient.addColorStop(0.00, 'rgba(255, 255, 255, 1.0)');
+            gradient.addColorStop(0.10, 'rgba(255, 255, 255, 0.94)');
+            gradient.addColorStop(0.24, 'rgba(255, 255, 255, 0.58)');
+            gradient.addColorStop(0.46, 'rgba(255, 255, 255, 0.20)');
+            gradient.addColorStop(0.74, 'rgba(255, 255, 255, 0.04)');
+            gradient.addColorStop(1.00, 'rgba(255, 255, 255, 0.0)');
 
             ctx.fillStyle = gradient;
-            ctx.fillRect(0, 0, 64, 64);
+            ctx.fillRect(0, 0, size, size);
 
             const texture = new THREE.CanvasTexture(canvas);
+            texture.needsUpdate = true;
             return texture;
         }
 
@@ -184,11 +194,12 @@
             currentZoom = targetZoom;
             camera.position.set(0, 0.0, currentZoom);
 
-            // WebGL Renderer (no MSAA needed for soft additive point sprites; cap DPR at 1.5 for smooth FPS)
+            // WebGL Renderer with NoToneMapping so additive neon crimson & emerald particles stay vivid & bright
             renderer = new THREE.WebGLRenderer({ antialias: false, alpha: true, powerPreference: 'high-performance' });
             renderer.setSize(width, height);
             renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
             renderer.setClearColor(0x000000, 0);
+            renderer.toneMapping = THREE.NoToneMapping;
             container.appendChild(renderer.domElement);
 
             // Main Group holding the 3D Rose
@@ -197,7 +208,7 @@
             roseGroup.scale.set(1.12, 1.12, 1.12);
             scene.add(roseGroup);
 
-            // Build shared particle sprite texture & Particle Systems
+            // Build shared particle sprite texture & Particle Systems (pure glowing particle style rose)
             particleTexture = createParticleTexture();
             buildRoseParticles();
             buildNagmaTargets();
@@ -411,6 +422,788 @@
         }
 
         /**
+         * Deterministic pseudo-random helper for repeatable organic textures
+         */
+        function texRand(seed) {
+            const s = Math.sin(seed * 127.1 + 311.7) * 43758.5453123;
+            return s - Math.floor(s);
+        }
+
+        /**
+         * Generates a photorealistic PBR texture set for velvet crimson rose petals:
+         * - map: deep wine base, mottled velvet crimson body, blush lip, fanning veins & dewdrops
+         * - bumpMap: raised vein ridges, gentle silk micro-ripples & dewdrop domes
+         * - roughnessMap: matte velvet base (0.88), silkier upper lip (0.58), glossy dewdrops (0.12)
+         * (flipY = true: canvas top y=0 maps to v=1 curled rim, bottom y=size maps to v=0 deep cup)
+         */
+        function createPetalTextures() {
+            const size = 512;
+
+            // 1. Albedo / Diffuse Map
+            const mapCanvas = document.createElement('canvas');
+            mapCanvas.width = size;
+            mapCanvas.height = size;
+            const ctx = mapCanvas.getContext('2d');
+
+            const grad = ctx.createLinearGradient(0, 0, 0, size);
+            grad.addColorStop(0.00, '#ff6f91'); // Delicate luminous rose-pink lip
+            grad.addColorStop(0.08, '#ec224c'); // Soft velvet scarlet roll
+            grad.addColorStop(0.28, '#c80e34'); // Rich natural rose crimson
+            grad.addColorStop(0.62, '#8a0522'); // Deep velvety ruby mid-cup
+            grad.addColorStop(0.86, '#4d0013'); // Shadowed inner heart
+            grad.addColorStop(1.00, '#240008'); // Darkest claw base
+            ctx.fillStyle = grad;
+            ctx.fillRect(0, 0, size, size);
+
+            // Subtle natural side-edge deepening & top shoulder velvet bloom
+            const sideShadow = ctx.createRadialGradient(size * 0.5, size * 0.34, size * 0.12, size * 0.5, size * 0.42, size * 0.62);
+            sideShadow.addColorStop(0.0, 'rgba(255, 130, 160, 0.18)');
+            sideShadow.addColorStop(0.55, 'rgba(180, 10, 45, 0.0)');
+            sideShadow.addColorStop(1.0, 'rgba(35, 0, 8, 0.38)');
+            ctx.fillStyle = sideShadow;
+            ctx.fillRect(0, 0, size, size);
+
+            // Organic velvet mottling (soft layered pigment blotches)
+            for (let i = 0; i < 65; i++) {
+                const bx = texRand(i * 3.1) * size;
+                const by = texRand(i * 7.3) * size;
+                const br = size * (0.04 + texRand(i * 11.7) * 0.10);
+                const isLight = i % 3 === 0;
+                const blotch = ctx.createRadialGradient(bx, by, 0, bx, by, br);
+                blotch.addColorStop(0, isLight ? 'rgba(255, 120, 155, 0.06)' : 'rgba(42, 0, 10, 0.09)');
+                blotch.addColorStop(1, 'rgba(0, 0, 0, 0)');
+                ctx.fillStyle = blotch;
+                ctx.fillRect(bx - br, by - br, br * 2, br * 2);
+            }
+
+            // 2. Bump Map (grayscale height relief)
+            const bumpCanvas = document.createElement('canvas');
+            bumpCanvas.width = size;
+            bumpCanvas.height = size;
+            const bCtx = bumpCanvas.getContext('2d');
+            bCtx.fillStyle = '#808080';
+            bCtx.fillRect(0, 0, size, size);
+
+            // 3. Roughness Map (white = matte velvet, dark = glossy dewdrop)
+            const roughCanvas = document.createElement('canvas');
+            roughCanvas.width = size;
+            roughCanvas.height = size;
+            const rCtx = roughCanvas.getContext('2d');
+            const rGrad = rCtx.createLinearGradient(0, 0, 0, size);
+            rGrad.addColorStop(0.00, '#8f8f8f'); // ~0.56 silky curled rim
+            rGrad.addColorStop(0.35, '#b8b8b8'); // ~0.72 soft velvet body
+            rGrad.addColorStop(0.80, '#dcdcdc'); // ~0.86 deep matte cup
+            rGrad.addColorStop(1.00, '#e8e8e8'); // ~0.91 velvet heart base
+            rCtx.fillStyle = rGrad;
+            rCtx.fillRect(0, 0, size, size);
+
+            // Soft organic surface grain across velvet bump & roughness
+            for (let i = 0; i < 420; i++) {
+                const gx = texRand(i * 19.3 + 5) * size;
+                const gy = texRand(i * 23.9 + 9) * size;
+                const gr = 1.5 + texRand(i * 5.7) * 5.0;
+                const shade = i % 2 === 0 ? 'rgba(205, 205, 205, 0.08)' : 'rgba(65, 65, 65, 0.08)';
+                bCtx.fillStyle = shade;
+                bCtx.beginPath();
+                bCtx.arc(gx, gy, gr, 0, Math.PI * 2);
+                bCtx.fill();
+
+                rCtx.fillStyle = i % 2 === 0 ? 'rgba(235, 235, 235, 0.06)' : 'rgba(130, 130, 130, 0.06)';
+                rCtx.beginPath();
+                rCtx.arc(gx, gy, gr * 1.4, 0, Math.PI * 2);
+                rCtx.fill();
+            }
+
+            // Primary fanning petal veins + subtle branching forks painted into map & bump
+            const veinCount = 34;
+            for (let i = 0; i < veinCount; i++) {
+                const t = (i / (veinCount - 1)) * 2 - 1;
+                const wobble = (texRand(i * 13.7) - 0.5) * size * 0.03;
+                const xStart = size * 0.5 + t * size * 0.07;
+                const xCtrl = size * 0.5 + t * size * 0.25 + wobble;
+                const xEnd = size * 0.5 + t * size * 0.54 + wobble * 1.5;
+
+                // Diffuse vein shading
+                ctx.strokeStyle = i % 2 === 0 ? 'rgba(52, 0, 12, 0.26)' : 'rgba(255, 130, 162, 0.12)';
+                ctx.lineWidth = i % 4 === 0 ? 1.8 : 1.0;
+                ctx.beginPath();
+                ctx.moveTo(xStart, size);
+                ctx.quadraticCurveTo(xCtrl, size * 0.52, xEnd, size * 0.02);
+                ctx.stroke();
+
+                // Physical vein relief on bump map
+                bCtx.strokeStyle = i % 2 === 0 ? 'rgba(225, 225, 225, 0.32)' : 'rgba(70, 70, 70, 0.24)';
+                bCtx.lineWidth = i % 4 === 0 ? 2.4 : 1.2;
+                bCtx.beginPath();
+                bCtx.moveTo(xStart, size);
+                bCtx.quadraticCurveTo(xCtrl, size * 0.52, xEnd, size * 0.02);
+                bCtx.stroke();
+
+                // Subtle secondary fork near upper third
+                if (i % 3 === 1 && Math.abs(t) < 0.85) {
+                    const fx0 = (xStart + xCtrl + xEnd) / 3;
+                    const fy0 = size * 0.48;
+                    const fx1 = fx0 + (t >= 0 ? 1 : -1) * size * 0.045;
+                    ctx.strokeStyle = 'rgba(255, 120, 150, 0.08)';
+                    ctx.lineWidth = 0.8;
+                    ctx.beginPath();
+                    ctx.moveTo(fx0, fy0);
+                    ctx.quadraticCurveTo((fx0 + fx1) * 0.5, size * 0.24, fx1, size * 0.06);
+                    ctx.stroke();
+                }
+            }
+
+            // Tiny glistening morning dewdrops near the upper petal face
+            const drops = [
+                { x: 0.36, y: 0.26, r: 5.5 },
+                { x: 0.64, y: 0.34, r: 4.2 },
+                { x: 0.51, y: 0.19, r: 3.6 }
+            ];
+            drops.forEach(d => {
+                const dx = d.x * size;
+                const dy = d.y * size;
+                // Micro shadow beneath drop
+                ctx.fillStyle = 'rgba(30, 0, 8, 0.28)';
+                ctx.beginPath();
+                ctx.arc(dx + 1.2, dy + 1.8, d.r, 0, Math.PI * 2);
+                ctx.fill();
+                // Translucent sheen & crisp white specular highlight
+                const dropGrad = ctx.createRadialGradient(dx - d.r * 0.3, dy - d.r * 0.35, 0.4, dx, dy, d.r);
+                dropGrad.addColorStop(0.0, 'rgba(255, 245, 250, 0.78)');
+                dropGrad.addColorStop(0.4, 'rgba(255, 170, 195, 0.30)');
+                dropGrad.addColorStop(1.0, 'rgba(255, 90, 130, 0.0)');
+                ctx.fillStyle = dropGrad;
+                ctx.beginPath();
+                ctx.arc(dx, dy, d.r, 0, Math.PI * 2);
+                ctx.fill();
+
+                // Raised bump dome
+                const bDrop = bCtx.createRadialGradient(dx, dy, 0, dx, dy, d.r);
+                bDrop.addColorStop(0.0, 'rgba(255, 255, 255, 0.95)');
+                bDrop.addColorStop(0.7, 'rgba(195, 195, 195, 0.45)');
+                bDrop.addColorStop(1.0, 'rgba(128, 128, 128, 0.0)');
+                bCtx.fillStyle = bDrop;
+                bCtx.beginPath();
+                bCtx.arc(dx, dy, d.r, 0, Math.PI * 2);
+                bCtx.fill();
+
+                // Glossy specular patch on roughness map
+                const rDrop = rCtx.createRadialGradient(dx, dy, 0, dx, dy, d.r * 1.1);
+                rDrop.addColorStop(0.0, 'rgba(22, 22, 22, 1.0)');
+                rDrop.addColorStop(1.0, 'rgba(150, 150, 150, 0.0)');
+                rCtx.fillStyle = rDrop;
+                rCtx.beginPath();
+                rCtx.arc(dx, dy, d.r * 1.1, 0, Math.PI * 2);
+                rCtx.fill();
+            });
+
+            const map = new THREE.CanvasTexture(mapCanvas);
+            const bumpMap = new THREE.CanvasTexture(bumpCanvas);
+            const roughnessMap = new THREE.CanvasTexture(roughCanvas);
+            map.needsUpdate = true;
+            bumpMap.needsUpdate = true;
+            roughnessMap.needsUpdate = true;
+            return { map, bumpMap, roughnessMap };
+        }
+
+        /**
+         * Generates a natural botanical PBR texture set for rose leaves & calyx sepals
+         * (with subtle bronze-red serrated edges, branching herringbone veins & waxy sheen)
+         */
+        function createLeafTextures() {
+            const size = 512;
+
+            const mapCanvas = document.createElement('canvas');
+            mapCanvas.width = size;
+            mapCanvas.height = size;
+            const ctx = mapCanvas.getContext('2d');
+
+            const bumpCanvas = document.createElement('canvas');
+            bumpCanvas.width = size;
+            bumpCanvas.height = size;
+            const bCtx = bumpCanvas.getContext('2d');
+
+            const roughCanvas = document.createElement('canvas');
+            roughCanvas.width = size;
+            roughCanvas.height = size;
+            const rCtx = roughCanvas.getContext('2d');
+
+            const grad = ctx.createLinearGradient(0, 0, 0, size);
+            grad.addColorStop(0.00, '#2ca862');
+            grad.addColorStop(0.45, '#196f40');
+            grad.addColorStop(0.85, '#0f4c2b');
+            grad.addColorStop(1.00, '#0a331d');
+            ctx.fillStyle = grad;
+            ctx.fillRect(0, 0, size, size);
+
+            // Subtle signature reddish-bronze tint along outer rose-leaf edges
+            const edgeTint = ctx.createLinearGradient(0, 0, size, 0);
+            edgeTint.addColorStop(0.00, 'rgba(135, 38, 52, 0.52)');
+            edgeTint.addColorStop(0.10, 'rgba(90, 35, 42, 0.0)');
+            edgeTint.addColorStop(0.90, 'rgba(90, 35, 42, 0.0)');
+            edgeTint.addColorStop(1.00, 'rgba(135, 38, 52, 0.52)');
+            ctx.fillStyle = edgeTint;
+            ctx.fillRect(0, 0, size, size);
+
+            bCtx.fillStyle = '#808080';
+            bCtx.fillRect(0, 0, size, size);
+
+            rCtx.fillStyle = '#7c7c7c'; // ~0.48 natural waxy rose leaf sheen
+            rCtx.fillRect(0, 0, size, size);
+
+            // Organic leaf mottling
+            for (let i = 0; i < 80; i++) {
+                const bx = texRand(i * 9.7 + 2) * size;
+                const by = texRand(i * 15.1 + 3) * size;
+                const br = 12 + texRand(i * 4.3) * 38;
+                const g = ctx.createRadialGradient(bx, by, 0, bx, by, br);
+                g.addColorStop(0, i % 2 === 0 ? 'rgba(62, 185, 112, 0.07)' : 'rgba(8, 38, 20, 0.12)');
+                g.addColorStop(1, 'rgba(0, 0, 0, 0)');
+                ctx.fillStyle = g;
+                ctx.fillRect(bx - br, by - br, br * 2, br * 2);
+            }
+
+            // Crisp central midrib
+            ctx.strokeStyle = 'rgba(110, 228, 152, 0.55)';
+            ctx.lineWidth = 6.0;
+            ctx.beginPath();
+            ctx.moveTo(size * 0.5, size);
+            ctx.lineTo(size * 0.5, size * 0.02);
+            ctx.stroke();
+
+            bCtx.strokeStyle = '#e8e8e8';
+            bCtx.lineWidth = 7.0;
+            bCtx.beginPath();
+            bCtx.moveTo(size * 0.5, size);
+            bCtx.lineTo(size * 0.5, size * 0.02);
+            bCtx.stroke();
+
+            // Branching herringbone lateral veins
+            for (let i = 1; i <= 8; i++) {
+                const y = size * (1 - i * 0.11);
+                const arch = 26 + i * 2.5;
+                ctx.strokeStyle = 'rgba(82, 205, 130, 0.36)';
+                ctx.lineWidth = 2.6;
+                ctx.beginPath();
+                ctx.moveTo(size * 0.5, y);
+                ctx.quadraticCurveTo(size * 0.28, y - 16, size * 0.04, y - arch);
+                ctx.moveTo(size * 0.5, y);
+                ctx.quadraticCurveTo(size * 0.72, y - 16, size * 0.96, y - arch);
+                ctx.stroke();
+
+                bCtx.strokeStyle = 'rgba(62, 62, 62, 0.65)';
+                bCtx.lineWidth = 3.2;
+                bCtx.beginPath();
+                bCtx.moveTo(size * 0.5, y);
+                bCtx.quadraticCurveTo(size * 0.28, y - 16, size * 0.04, y - arch);
+                bCtx.moveTo(size * 0.5, y);
+                bCtx.quadraticCurveTo(size * 0.72, y - 16, size * 0.96, y - arch);
+                bCtx.stroke();
+
+                rCtx.strokeStyle = 'rgba(145, 145, 145, 0.5)';
+                rCtx.lineWidth = 3.0;
+                rCtx.beginPath();
+                rCtx.moveTo(size * 0.5, y);
+                rCtx.quadraticCurveTo(size * 0.28, y - 16, size * 0.04, y - arch);
+                rCtx.moveTo(size * 0.5, y);
+                rCtx.quadraticCurveTo(size * 0.72, y - 16, size * 0.96, y - arch);
+                rCtx.stroke();
+            }
+
+            const map = new THREE.CanvasTexture(mapCanvas);
+            const bumpMap = new THREE.CanvasTexture(bumpCanvas);
+            const roughnessMap = new THREE.CanvasTexture(roughCanvas);
+            map.needsUpdate = true;
+            bumpMap.needsUpdate = true;
+            roughnessMap.needsUpdate = true;
+            return { map, bumpMap, roughnessMap };
+        }
+
+        /**
+         * Generates longitudinal fibrous bark/stem textures with subtle reddish rose-stem mottling
+         */
+        function createStemTextures() {
+            const size = 256;
+            const mapCanvas = document.createElement('canvas');
+            mapCanvas.width = size;
+            mapCanvas.height = size;
+            const ctx = mapCanvas.getContext('2d');
+
+            const bumpCanvas = document.createElement('canvas');
+            bumpCanvas.width = size;
+            bumpCanvas.height = size;
+            const bCtx = bumpCanvas.getContext('2d');
+
+            ctx.fillStyle = '#18663a';
+            ctx.fillRect(0, 0, size, size);
+            bCtx.fillStyle = '#808080';
+            bCtx.fillRect(0, 0, size, size);
+
+            // Vertical plant fibers
+            for (let i = 0; i < 90; i++) {
+                const x = texRand(i * 4.7) * size;
+                ctx.strokeStyle = i % 5 === 0
+                    ? 'rgba(105, 38, 48, 0.22)'
+                    : (i % 2 === 0 ? 'rgba(42, 148, 86, 0.28)' : 'rgba(8, 38, 22, 0.30)');
+                ctx.lineWidth = 1.5 + texRand(i * 2.3) * 3.0;
+                ctx.beginPath();
+                ctx.moveTo(x, 0);
+                ctx.lineTo(x + (texRand(i * 7.1) - 0.5) * 10, size);
+                ctx.stroke();
+
+                bCtx.strokeStyle = i % 2 === 0 ? 'rgba(185, 185, 185, 0.28)' : 'rgba(85, 85, 85, 0.28)';
+                bCtx.lineWidth = 2.0;
+                bCtx.beginPath();
+                bCtx.moveTo(x, 0);
+                bCtx.lineTo(x, size);
+                bCtx.stroke();
+            }
+
+            const map = new THREE.CanvasTexture(mapCanvas);
+            const bumpMap = new THREE.CanvasTexture(bumpCanvas);
+            map.wrapS = map.wrapT = THREE.RepeatWrapping;
+            bumpMap.wrapS = bumpMap.wrapT = THREE.RepeatWrapping;
+            map.repeat.set(1, 3);
+            bumpMap.repeat.set(1, 3);
+            map.needsUpdate = true;
+            bumpMap.needsUpdate = true;
+            return { map, bumpMap };
+        }
+
+        /**
+         * Builds the sculpted solid 3D velvet rose (33 rounded overlapping petals,
+         * urn receptacle, 5 curved sepals, curved thorny stem, 3 compound serrated leaves)
+         */
+        function buildSolidRose() {
+            if (roseMeshGroup) {
+                roseGroup.remove(roseMeshGroup);
+            }
+            roseMeshGroup = new THREE.Group();
+            solidPetalData = [];
+            solidRoseMaterials = [];
+
+            const petalTextures = createPetalTextures();
+            const leafTextures = createLeafTextures();
+            const stemTextures = createStemTextures();
+
+            // Pure white base color preserves true velvet crimson, veins & blush lips without darkening!
+            const petalMatInner = new THREE.MeshPhysicalMaterial({
+                map: petalTextures.map,
+                bumpMap: petalTextures.bumpMap,
+                bumpScale: 0.042,
+                roughnessMap: petalTextures.roughnessMap,
+                roughness: 1.0,
+                metalness: 0.02,
+                clearcoat: 0.14,
+                clearcoatRoughness: 0.68,
+                reflectivity: 0.35,
+                color: 0xdcc6ca,
+                emissive: 0x3b000d,
+                emissiveIntensity: 0.28,
+                side: THREE.DoubleSide,
+                transparent: true,
+                opacity: 1.0
+            });
+
+            const petalMatOuter = new THREE.MeshPhysicalMaterial({
+                map: petalTextures.map,
+                bumpMap: petalTextures.bumpMap,
+                bumpScale: 0.048,
+                roughnessMap: petalTextures.roughnessMap,
+                roughness: 1.0,
+                metalness: 0.02,
+                clearcoat: 0.18,
+                clearcoatRoughness: 0.62,
+                reflectivity: 0.40,
+                color: 0xffffff,
+                emissive: 0x2a0009,
+                emissiveIntensity: 0.22,
+                side: THREE.DoubleSide,
+                transparent: true,
+                opacity: 1.0
+            });
+
+            const foliageMat = new THREE.MeshPhysicalMaterial({
+                map: leafTextures.map,
+                bumpMap: leafTextures.bumpMap,
+                bumpScale: 0.038,
+                roughnessMap: leafTextures.roughnessMap,
+                roughness: 1.0,
+                metalness: 0.03,
+                clearcoat: 0.22,
+                clearcoatRoughness: 0.42,
+                color: 0xffffff,
+                emissive: 0x052415,
+                emissiveIntensity: 0.20,
+                side: THREE.DoubleSide,
+                transparent: true,
+                opacity: 1.0
+            });
+
+            const stemMat = new THREE.MeshStandardMaterial({
+                map: stemTextures.map,
+                bumpMap: stemTextures.bumpMap,
+                bumpScale: 0.032,
+                color: 0xffffff,
+                emissive: 0x041d10,
+                emissiveIntensity: 0.20,
+                roughness: 0.62,
+                metalness: 0.04,
+                transparent: true,
+                opacity: 1.0
+            });
+
+            const thornMat = new THREE.MeshStandardMaterial({
+                color: 0x73283d,
+                emissive: 0x1f050c,
+                emissiveIntensity: 0.22,
+                roughness: 0.50,
+                metalness: 0.08,
+                transparent: true,
+                opacity: 1.0
+            });
+
+            const petalMatCore = new THREE.MeshPhysicalMaterial({
+                map: petalTextures.map,
+                bumpMap: petalTextures.bumpMap,
+                bumpScale: 0.040,
+                roughnessMap: petalTextures.roughnessMap,
+                roughness: 1.0,
+                metalness: 0.02,
+                clearcoat: 0.14,
+                clearcoatRoughness: 0.72,
+                reflectivity: 0.30,
+                color: 0xb8969d,
+                emissive: 0x2a0009,
+                emissiveIntensity: 0.30,
+                side: THREE.DoubleSide,
+                transparent: true,
+                opacity: 1.0
+            });
+
+            const dewMat = new THREE.MeshPhysicalMaterial({
+                color: 0xfff5f8,
+                emissive: 0x280610,
+                emissiveIntensity: 0.15,
+                roughness: 0.04,
+                metalness: 0.05,
+                clearcoat: 1.0,
+                clearcoatRoughness: 0.04,
+                reflectivity: 1.0,
+                transparent: true,
+                opacity: 0.74
+            });
+            dewMat.userData.baseOpacity = 0.74;
+
+            solidRoseMaterials.push(petalMatCore, petalMatInner, petalMatOuter, foliageMat, stemMat, thornMat, dewMat);
+
+            // Smooth broad obovate rose-petal width with plush rounded semicircular top (NO pointy tips!)
+            function petalWidth(v) {
+                if (v <= 0) return 0.18;
+                if (v >= 1) return 0.0;
+                const base = 0.18 + 0.82 * Math.sin(Math.min(1, v / 0.65) * Math.PI * 0.5);
+                const topRound = v > 0.65
+                    ? Math.sqrt(Math.max(0, 1 - Math.pow((v - 0.65) / 0.35, 2)))
+                    : 1.0;
+                return base * topRound;
+            }
+
+            // Generates a smooth, doubly-curved solid rose petal anchored at local (0, 0, 0)
+            function createPetalGeometry(height, halfWidth, cupDepth, curlOut, seed, whorlT) {
+                const uSegs = 14;
+                const vSegs = 12;
+                const positions = [];
+                const uvs = [];
+                const indices = [];
+
+                for (let iv = 0; iv <= vSegs; iv++) {
+                    const v = iv / vSegs;
+                    const w = petalWidth(v);
+                    const sinVP = Math.sin(v * Math.PI * 0.92);
+                    const reflexT = Math.max(0, (v - 0.42) / 0.58);
+                    const lipCurl = reflexT * reflexT * curlOut;
+                    const vWave = v * v * whorlT * 0.032;
+
+                    for (let iu = 0; iu <= uSegs; iu++) {
+                        const uNorm = iu / uSegs;
+                        const u = uNorm * 2 - 1; // [-1, 1]
+                        const u2 = u * u;
+
+                        const px = u * w * halfWidth;
+                        const py = v * height;
+                        // Negative Z curves edges inward around the bud; lipCurl rolls upper rim smoothly outward
+                        const pz = -u2 * sinVP * cupDepth
+                            + lipCurl * (1 - 0.22 * u2)
+                            + Math.sin(u * Math.PI * 1.8 + seed) * vWave;
+
+                        positions.push(px, py, pz);
+                        uvs.push(uNorm, v);
+                    }
+                }
+
+                const stride = uSegs + 1;
+                for (let iv = 0; iv < vSegs; iv++) {
+                    for (let iu = 0; iu < uSegs; iu++) {
+                        const a = iv * stride + iu;
+                        const b = a + 1;
+                        const c = a + stride;
+                        const d = c + 1;
+                        indices.push(a, b, d, a, d, c);
+                    }
+                }
+
+                const geo = new THREE.BufferGeometry();
+                geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+                geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+                geo.setIndex(indices);
+                geo.computeVertexNormals();
+                return geo;
+            }
+
+            // 6 lush concentric whorls (36 distinct rounded velvet petals, tightly furled spiral core -> wide skirt)
+            const whorls = [
+                { count: 3,  rBase: 0.03, yBase: 1.24, height: 0.96, halfWidth: 0.28, tilt: 0.04, cupDepth: 0.14, curlOut: 0.01, layerT: 0.02, mat: 'core' },
+                { count: 4,  rBase: 0.10, yBase: 1.18, height: 1.12, halfWidth: 0.46, tilt: 0.10, cupDepth: 0.26, curlOut: 0.04, layerT: 0.10, mat: 'inner' },
+                { count: 5,  rBase: 0.20, yBase: 1.12, height: 1.24, halfWidth: 0.68, tilt: 0.22, cupDepth: 0.34, curlOut: 0.15, layerT: 0.28, mat: 'inner' },
+                { count: 6,  rBase: 0.28, yBase: 1.06, height: 1.32, halfWidth: 0.88, tilt: 0.38, cupDepth: 0.38, curlOut: 0.30, layerT: 0.52, mat: 'outer' },
+                { count: 8,  rBase: 0.36, yBase: 1.00, height: 1.36, halfWidth: 1.02, tilt: 0.58, cupDepth: 0.36, curlOut: 0.44, layerT: 0.78, mat: 'outer' },
+                { count: 10, rBase: 0.42, yBase: 0.94, height: 1.34, halfWidth: 1.12, tilt: 0.84, cupDepth: 0.30, curlOut: 0.56, layerT: 1.00, mat: 'outer' }
+            ];
+
+            const dewGeo = new THREE.SphereGeometry(0.038, 10, 8);
+            const dewMatRef = dewMat;
+
+            whorls.forEach((w, wIdx) => {
+                const angleStep = (Math.PI * 2) / w.count;
+                const whorlOffset = wIdx * 2.399963229728653;
+
+                for (let k = 0; k < w.count; k++) {
+                    const seedRaw = Math.sin((wIdx * 37 + k * 19) * 12.9898) * 43758.5453;
+                    const rand = seedRaw - Math.floor(seedRaw) - 0.5;
+                    const baseAngle = whorlOffset + k * angleStep + rand * 0.06;
+
+                    const yawGroup = new THREE.Group();
+                    yawGroup.rotation.y = baseAngle;
+
+                    // Slight per-petal spiral radius nudge prevents overlapping z-fighting
+                    const pivot = new THREE.Group();
+                    pivot.position.set(0, w.yBase, w.rBase + k * 0.011);
+                    const baseTilt = w.tilt + rand * 0.05;
+                    pivot.rotation.x = baseTilt;
+
+                    const pHeight = w.height * (1 + rand * 0.05);
+                    const pHalfW = w.halfWidth * (1 + rand * 0.04);
+                    const pCurl = w.curlOut * (1 + rand * 0.08);
+                    const geo = createPetalGeometry(
+                        pHeight,
+                        pHalfW,
+                        w.cupDepth,
+                        pCurl,
+                        wIdx * 2.1 + k * 1.3,
+                        w.layerT
+                    );
+                    const mat = w.mat === 'core' ? petalMatCore : (w.mat === 'inner' ? petalMatInner : petalMatOuter);
+                    const mesh = new THREE.Mesh(geo, mat);
+                    // Subtle shingle roll around local Z so each petal overlaps smoothly in a spiral
+                    mesh.rotation.z = 0.07;
+
+                    // Place glistening 3D morning dewdrops on selected outer petals so they move with the petal
+                    if (wIdx >= 4 && (k % 3 === 0)) {
+                        const dv = 0.62 + (rand + 0.5) * 0.22;
+                        const du = (k % 2 === 0 ? 1 : -1) * (0.28 + (rand + 0.5) * 0.22);
+                        const dw = petalWidth(dv);
+                        const refT = Math.max(0, (dv - 0.42) / 0.58);
+                        const dz = -du * du * Math.sin(dv * Math.PI * 0.92) * w.cupDepth
+                            + refT * refT * pCurl * (1 - 0.22 * du * du);
+                        const drop = new THREE.Mesh(dewGeo, dewMatRef);
+                        const dScale = 0.75 + (rand + 0.5) * 0.55;
+                        drop.scale.set(dScale, dScale * 0.92, dScale * 0.58);
+                        drop.position.set(du * dw * pHalfW, dv * pHeight, dz + 0.018);
+                        mesh.add(drop);
+                    }
+
+                    pivot.add(mesh);
+                    yawGroup.add(pivot);
+                    roseMeshGroup.add(yawGroup);
+
+                    solidPetalData.push({
+                        pivot,
+                        baseTilt,
+                        layerT: Math.min(1, Math.max(0, w.layerT + rand * 0.05))
+                    });
+                }
+            });
+
+            // Smooth urn-shaped green receptacle bulb cradling the rose base
+            const recPoints = [];
+            for (let i = 0; i <= 14; i++) {
+                const v = i / 14;
+                const r = 0.13 + v * 0.30 + Math.sin(Math.pow(v, 0.72) * Math.PI) * 0.24;
+                const y = 0.30 + v * 0.68;
+                recPoints.push(new THREE.Vector2(r, y));
+            }
+            const recGeo = new THREE.LatheGeometry(recPoints, 28);
+            const recMesh = new THREE.Mesh(recGeo, stemMat);
+            roseMeshGroup.add(recMesh);
+
+            // 5 curved pointed green calyx sepals hugging under the outer petals
+            const sepalSegU = 6;
+            const sepalSegV = 10;
+            const sepalPos = [];
+            const sepalUv = [];
+            const sepalIdx = [];
+            for (let iv = 0; iv <= sepalSegV; iv++) {
+                const v = iv / sepalSegV;
+                const width = Math.sin(Math.pow(v, 0.52) * Math.PI) * 0.26 * (1 - v * 0.22) + (1 - v) * 0.05;
+                const z = 0.38 + v * 1.18;
+                const y = 0.88 + Math.sin(v * Math.PI * 0.8) * 0.10 - Math.pow(v, 1.55) * 0.62;
+                for (let iu = 0; iu <= sepalSegU; iu++) {
+                    const uNorm = iu / sepalSegU;
+                    const u = uNorm * 2 - 1;
+                    sepalPos.push(u * width, y - u * u * 0.04, z);
+                    sepalUv.push(uNorm, v);
+                }
+            }
+            const sStride = sepalSegU + 1;
+            for (let iv = 0; iv < sepalSegV; iv++) {
+                for (let iu = 0; iu < sepalSegU; iu++) {
+                    const a = iv * sStride + iu;
+                    const b = a + 1;
+                    const c = a + sStride;
+                    const d = c + 1;
+                    sepalIdx.push(a, b, d, a, d, c);
+                }
+            }
+            const sepalGeo = new THREE.BufferGeometry();
+            sepalGeo.setAttribute('position', new THREE.Float32BufferAttribute(sepalPos, 3));
+            sepalGeo.setAttribute('uv', new THREE.Float32BufferAttribute(sepalUv, 2));
+            sepalGeo.setIndex(sepalIdx);
+            sepalGeo.computeVertexNormals();
+
+            for (let s = 0; s < 5; s++) {
+                const sp = new THREE.Mesh(sepalGeo, foliageMat);
+                sp.rotation.y = (s / 5) * Math.PI * 2 + 0.3;
+                roseMeshGroup.add(sp);
+            }
+
+            // Smooth S-curved solid stem using CatmullRomCurve3 + TubeGeometry
+            function getSolidStemPoint(y) {
+                const t = Math.max(0, (0.38 - y) / 5.18);
+                return new THREE.Vector3(
+                    Math.sin(t * Math.PI * 1.15) * 0.32,
+                    y,
+                    Math.cos(t * Math.PI * 0.85) * 0.18 - 0.18
+                );
+            }
+            const stemCurvePts = [];
+            for (let i = 0; i <= 16; i++) {
+                const y = 0.45 - (i / 16) * 5.25;
+                stemCurvePts.push(getSolidStemPoint(y));
+            }
+            const stemCurve = new THREE.CatmullRomCurve3(stemCurvePts);
+            const stemGeo = new THREE.TubeGeometry(stemCurve, 32, 0.125, 12, false);
+            const stemMesh = new THREE.Mesh(stemGeo, stemMat);
+            roseMeshGroup.add(stemMesh);
+
+            // 4 downward-hooked curved thorns along the stem
+            const thornHeights = [-0.65, -1.75, -2.90, -4.05];
+            const thornGeo = new THREE.ConeGeometry(0.068, 0.30, 8);
+            thornHeights.forEach((ty, idx) => {
+                const pos = getSolidStemPoint(ty);
+                const angle = idx * 2.15 + 0.5;
+                const thorn = new THREE.Mesh(thornGeo, thornMat);
+                thorn.position.set(
+                    pos.x + Math.cos(angle) * 0.17,
+                    ty - 0.04,
+                    pos.z + Math.sin(angle) * 0.17
+                );
+                // Point outward & slightly downward like a real rose prickle
+                thorn.rotation.z = -Math.cos(angle) * 1.9;
+                thorn.rotation.x = Math.sin(angle) * 1.9;
+                roseMeshGroup.add(thorn);
+            });
+
+            // Reusable serrated curved emerald leaflet geometry
+            function createLeafletGeo() {
+                const lSegU = 8;
+                const lSegV = 14;
+                const pos = [];
+                const uv = [];
+                const idx = [];
+                for (let iv = 0; iv <= lSegV; iv++) {
+                    const v = iv / lSegV;
+                    const baseW = Math.sin(Math.pow(v, 0.65) * Math.PI) * 0.56;
+                    const serration = Math.abs(Math.sin(v * Math.PI * 10)) * 0.05 * (1 - v * 0.25);
+                    const w = baseW + serration;
+                    const lx = v * 1.45;
+                    const archY = Math.sin(v * Math.PI) * 0.15;
+                    for (let iu = 0; iu <= lSegU; iu++) {
+                        const uNorm = iu / lSegU;
+                        const u = uNorm * 2 - 1;
+                        pos.push(lx, archY - Math.pow(Math.abs(u), 1.6) * 0.08, u * w);
+                        uv.push(uNorm, v);
+                    }
+                }
+                const stride = lSegU + 1;
+                for (let iv = 0; iv < lSegV; iv++) {
+                    for (let iu = 0; iu < lSegU; iu++) {
+                        const a = iv * stride + iu;
+                        const b = a + 1;
+                        const c = a + stride;
+                        const d = c + 1;
+                        idx.push(a, b, d, a, d, c);
+                    }
+                }
+                const g = new THREE.BufferGeometry();
+                g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+                g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+                g.setIndex(idx);
+                g.computeVertexNormals();
+                return g;
+            }
+            const leafletGeo = createLeafletGeo();
+
+            function buildSolidLeafBranch(attachY, yaw, pitch, scale, flipZ) {
+                const stemPos = getSolidStemPoint(attachY);
+                const branch = new THREE.Group();
+                branch.position.copy(stemPos);
+                branch.rotation.y = yaw;
+                branch.rotation.z = pitch;
+                branch.scale.set(scale, scale, scale * flipZ);
+
+                // Petiole stalk connecting all 3 leaflets smoothly to the stem
+                const stalkCurve = new THREE.CatmullRomCurve3([
+                    new THREE.Vector3(0, 0, 0),
+                    new THREE.Vector3(0.55, 0.09, 0),
+                    new THREE.Vector3(1.12, 0.04, 0)
+                ]);
+                const stalkMesh = new THREE.Mesh(new THREE.TubeGeometry(stalkCurve, 10, 0.032, 6, false), stemMat);
+                branch.add(stalkMesh);
+
+                const specs = [
+                    { x: 1.08, z: 0.0, rotY: 0.0, s: 1.05 },
+                    { x: 0.58, z: 0.03, rotY: 0.78, s: 0.76 },
+                    { x: 0.58, z: -0.03, rotY: -0.78, s: 0.76 }
+                ];
+                specs.forEach(sp => {
+                    const lf = new THREE.Mesh(leafletGeo, foliageMat);
+                    lf.position.set(sp.x, 0.05, sp.z);
+                    lf.rotation.y = sp.rotY;
+                    lf.scale.set(sp.s, sp.s, sp.s);
+                    branch.add(lf);
+                });
+
+                roseMeshGroup.add(branch);
+            }
+
+            buildSolidLeafBranch(-1.25, 0.35, -0.22, 1.02, 1);
+            buildSolidLeafBranch(-2.35, 2.75, -0.28, 1.12, -1);
+            buildSolidLeafBranch(-3.45, -1.15, -0.35, 0.90, 1);
+
+            roseGroup.add(roseMeshGroup);
+        }
+
+        /**
          * Procedurally constructs the 3D Rose (Petals, Receptacle, Sepals, Stem, Thorns, Serrated Leaves)
          */
         function buildRoseParticles() {
@@ -425,7 +1218,7 @@
             const colors = [];
             const tempColor = new THREE.Color();
 
-            function addParticle(tx, ty, tz, color, partType, layerT = 0) {
+            function addParticle(tx, ty, tz, color, partType, layerT = 0, isRim = false) {
                 const spread = 18;
                 const theta = Math.random() * Math.PI * 2;
                 const phi = Math.acos((Math.random() * 2) - 1);
@@ -453,6 +1246,8 @@
                     r0: color.r, g0: color.g, b0: color.b,
                     partType,
                     layerT,
+                    isRim,
+                    leafDist: partType === 'leaf' ? Math.min(1.6, Math.hypot(tx, tz) * 0.5) : 0,
                     phase,
                     perPhase,
                     sinPhase: Math.sin(phase),
@@ -465,125 +1260,144 @@
             }
 
             // ==========================================
-            // 1. ROSE PETALS (Golden-Angle Phyllotaxis)
+            // 1. ROSE PETALS (6-Whorl Sculpted Realistic Rose — 36 Rounded Overlapping Particle Petals)
+            //    Uses the exact semicircular obovate petal profile, tight spiral core & outward lip curl
             // ==========================================
-            const totalPetals = 40;
-            const goldenAngle = 2.399963229728653;
+            function petalWidth(v) {
+                if (v <= 0) return 0.18;
+                if (v >= 1) return 0.0;
+                const base = 0.18 + 0.82 * Math.sin(Math.min(1, v / 0.65) * Math.PI * 0.5);
+                const topRound = v > 0.65
+                    ? Math.sqrt(Math.max(0, 1 - Math.pow((v - 0.65) / 0.35, 2)))
+                    : 1.0;
+                return base * topRound;
+            }
 
-            for (let p = 0; p < totalPetals; p++) {
-                const t = p / (totalPetals - 1);
-                const baseAngle = p * goldenAngle;
+            // 5 clean, dense whorls (31 distinct rounded rose petals for crisp 3D clarity)
+            const whorls = [
+                { count: 3,  rBase: 0.05, yBase: 1.24, height: 1.08, halfWidth: 0.34, tilt: 0.05, cupDepth: 0.18, curlOut: 0.02, layerT: 0.04, vSteps: 20, sSteps: 18, fill: 0.62 },
+                { count: 4,  rBase: 0.13, yBase: 1.18, height: 1.22, halfWidth: 0.56, tilt: 0.13, cupDepth: 0.28, curlOut: 0.08, layerT: 0.20, vSteps: 22, sSteps: 20, fill: 0.58 },
+                { count: 6,  rBase: 0.22, yBase: 1.12, height: 1.32, halfWidth: 0.80, tilt: 0.26, cupDepth: 0.36, curlOut: 0.22, layerT: 0.46, vSteps: 24, sSteps: 22, fill: 0.54 },
+                { count: 8,  rBase: 0.32, yBase: 1.04, height: 1.38, halfWidth: 1.00, tilt: 0.48, cupDepth: 0.36, curlOut: 0.38, layerT: 0.74, vSteps: 26, sSteps: 24, fill: 0.50 },
+                { count: 10, rBase: 0.42, yBase: 0.94, height: 1.36, halfWidth: 1.14, tilt: 0.78, cupDepth: 0.30, curlOut: 0.54, layerT: 1.00, vSteps: 28, sSteps: 26, fill: 0.48 }
+            ];
 
-                // Botanical hybrid-tea rose progression from tight upright heart (t=0) to lush open outer skirt (t=1)
-                const petalHeight = 1.18 + Math.pow(t, 0.85) * 0.70;
-                const tiltAngle = 0.05 + Math.pow(t, 1.3) * 0.88;     // 3° upright core -> 53° open outer petals
-                const radialOffset = 0.08 + Math.pow(t, 1.4) * 0.36;   // Attaches cleanly along receptacle rim (0.08 -> 0.44)
-                const yBase = 1.24 - Math.pow(t, 1.15) * 0.36;         // Nested core (1.24) -> calyx rim (0.88)
-                const wrapRadius = 0.38 + Math.pow(t, 1.05) * 1.82;    // Tight inner spiral -> broad sweeping outer arcs
-                const wrapAngle = 1.35 - t * 0.73;                     // Strong inner wrap (±77°) -> generous outer fan (±35°)
-                const curlPower = 0.025 + Math.pow(t, 1.15) * 0.66;    // Tight bud tip -> velvety recurved outer lip
-                const cupAmp = 0.10 + t * 0.22;                        // Outward belly cup depth
-                const edgeRollAmp = 0.02 + Math.pow(t, 1.2) * 0.12;    // Subtle velvet roll along upper outer margins
+            const deepShadow = new THREE.Color('#5a0417');
 
-                const cosT = Math.cos(tiltAngle);
-                const sinT = Math.sin(tiltAngle);
-                const cosA = Math.cos(baseAngle);
-                const sinA = Math.sin(baseAngle);
+            whorls.forEach((w, wIdx) => {
+                const angleStep = (Math.PI * 2) / w.count;
+                const whorlOffset = wIdx * 2.399963229728653;
 
-                const sSteps = 2 * Math.floor(8 + t * 6);
-                const vSteps = Math.floor(16 + t * 12);
-                const interiorKeep = 0.24 + t * 0.14;
+                for (let k = 0; k < w.count; k++) {
+                    const seedRaw = Math.sin((wIdx * 37 + k * 19) * 12.9898) * 43758.5453;
+                    const rand = seedRaw - Math.floor(seedRaw) - 0.5;
+                    const baseAngle = whorlOffset + k * angleStep + rand * 0.06;
+                    const baseTilt = w.tilt + rand * 0.05;
+                    const pHeight = w.height * (1 + rand * 0.05);
+                    const pHalfW = w.halfWidth * (1 + rand * 0.04);
+                    const pCurl = w.curlOut * (1 + rand * 0.08);
+                    const rBasePetal = w.rBase + k * 0.011;
+                    const seed = wIdx * 2.1 + k * 1.3;
+                    const pLayerT = Math.min(1, Math.max(0, w.layerT + rand * 0.05));
 
-                for (let iv = 0; iv <= vSteps; iv++) {
-                    const rawV = iv / vSteps;
-                    // Slightly denser sampling toward the rounded upper lip (v -> 1)
-                    const v = 1 - Math.pow(1 - rawV, 1.35);
+                    const cosT = Math.cos(baseTilt);
+                    const sinT = Math.sin(baseTilt);
+                    const cosA = Math.cos(baseAngle);
+                    const sinA = Math.sin(baseAngle);
+                    // Subtle shingle roll around local Z so overlapping petals spiral cleanly
+                    const cosRoll = Math.cos(0.07);
+                    const sinRoll = Math.sin(0.07);
 
-                    // Obovate rose petal silhouette: slender base, fullest at v ≈ 0.65, plush rounded top
-                    const widthProfile = Math.min(
-                        1,
-                        1.33 * Math.sin(Math.pow(v, 0.95) * Math.PI * 0.5) * Math.pow(1 - Math.pow(v, 3.0), 0.45)
-                    );
+                    for (let iv = 0; iv <= w.vSteps; iv++) {
+                        const rawV = iv / w.vSteps;
+                        const v = 1 - Math.pow(1 - rawV, 1.32); // Denser along the rounded top rim
+                        const pw = petalWidth(v);
+                        const sinVP = Math.sin(v * Math.PI * 0.92);
+                        const reflexT = Math.max(0, (v - 0.42) / 0.58);
+                        const lipCurl = reflexT * reflexT * pCurl;
+                        const vWave = v * v * w.layerT * 0.032;
+                        const isTopRim = iv === w.vSteps - 1;
 
-                    // Precompute v-dependent curvature terms
-                    const cupV = Math.sin(v * Math.PI);
-                    const curlBase = Math.pow(Math.max(0, v - 0.45) / 0.55, 2.4) * curlPower;
-                    const vEdge = Math.pow(v, 2.0);
-                    const isTopEdge = v > 0.945;
-
-                    // At the exact base (v = 0) or apex (v = 1), emit a single point to avoid additive stacking
-                    if (iv === 0 || iv === vSteps) {
-                        const py = v * petalHeight;
-                        const pzLocal = curlBase;
-                        const ty1 = py * cosT - pzLocal * sinT;
-                        const tz1 = py * sinT + pzLocal * cosT;
-                        const rWorld = radialOffset + tz1;
-                        const fx = rWorld * sinA;
-                        const fz = rWorld * cosA;
-                        const fy = yBase + ty1;
-
-                        tempColor.copy(iv === 0 ? PALETTE.core : PALETTE.edge);
-                        addParticle(fx, fy, fz, tempColor, 'petal', t);
-                        continue;
-                    }
-
-                    for (let is = 0; is <= sSteps; is++) {
-                        // Directly parameterized in s ∈ [-1, 1] so edges stay razor-clean with zero overshoot
-                        const s = (is / sSteps) * 2 - 1;
-                        const sAbs = Math.abs(s);
-
-                        const isEdge = isTopEdge || (sAbs > 0.91);
-                        if (!isEdge && Math.random() > interiorKeep) continue;
-
-                        const theta = s * wrapAngle * widthProfile;
-
-                        // Local petal surface anchored at (0, 0, 0) before tilting around its own base
-                        const px = wrapRadius * Math.sin(theta);
-                        const zWrap = wrapRadius * (Math.cos(theta) - 1.0); // Negative Z wraps edges cleanly around the bud
-                        const cupBelly = cupV * (1 - s * s * 0.55) * cupAmp;
-                        const edgeRoll = Math.pow(sAbs, 1.8) * vEdge * edgeRollAmp;
-
-                        const py = v * petalHeight;
-                        const pzLocal = zWrap + cupBelly + curlBase + edgeRoll;
-
-                        // Pivot tilt cleanly at the petal base, then offset outward radially
-                        const ty1 = py * cosT - pzLocal * sinT;
-                        const tz1 = py * sinT + pzLocal * cosT;
-                        const rWorld = radialOffset + tz1;
-
-                        // Rotate into the golden-angle phyllotaxis whorl
-                        const fx = px * cosA + rWorld * sinA;
-                        const fz = -px * sinA + rWorld * cosA;
-                        const fy = yBase + ty1;
-
-                        // Deep ruby shadow inside the cup, glowing scarlet-pink along the curled rim
-                        const edgeFactor = Math.min(1, Math.pow(v, 1.35) * 0.78 + Math.pow(sAbs, 2.2) * 0.52);
-                        const depthShade = 0.78 + 0.22 * t;
-                        if (edgeFactor < 0.42) {
-                            tempColor.lerpColors(PALETTE.core, PALETTE.mid, edgeFactor / 0.42);
-                        } else {
-                            tempColor.lerpColors(PALETTE.mid, PALETTE.edge, (edgeFactor - 0.42) / 0.58);
+                        if (iv === w.vSteps) {
+                            // Single apex point avoids hotspot stacking
+                            const px = 0;
+                            const py = pHeight;
+                            const pz = lipCurl;
+                            const rx = px * cosRoll - py * sinRoll;
+                            const ry = px * sinRoll + py * cosRoll;
+                            const ty = ry * cosT - pz * sinT;
+                            const tz = ry * sinT + pz * cosT;
+                            const rW = rBasePetal + tz;
+                            tempColor.copy(PALETTE.rimGlow);
+                            addParticle(rx * cosA + rW * sinA, w.yBase + ty, -rx * sinA + rW * cosA, tempColor, 'petal', pLayerT, true);
+                            continue;
                         }
 
-                        if (isEdge) {
-                            tempColor.lerp(PALETTE.edge, 0.72);
-                        } else {
-                            tempColor.multiplyScalar(0.88 * depthShade);
+                        for (let is = 0; is <= w.sSteps; is++) {
+                            const u = (is / w.sSteps) * 2 - 1; // [-1, 1]
+                            const u2 = u * u;
+                            const isSideRim = is === 0 || is === w.sSteps;
+                            const isRim = isTopRim || isSideRim;
+                            if (!isRim && Math.random() > w.fill) continue;
+
+                            // Organic jitter breaks the rigid dot-grid pattern inside each petal while keeping rims razor-sharp
+                            const uOff = isRim ? 0 : (Math.random() - 0.5) * (1.8 / w.sSteps);
+                            const vOff = isRim ? 0 : (Math.random() - 0.5) * (0.9 / w.vSteps);
+                            const uj = Math.max(-0.96, Math.min(0.96, u + uOff));
+                            const vj = Math.max(0.01, Math.min(0.99, v + vOff));
+                            const pwj = isRim ? pw : petalWidth(vj);
+                            const uj2 = uj * uj;
+
+                            const px = uj * pwj * pHalfW;
+                            const py = vj * pHeight;
+                            const pz = -uj2 * Math.sin(vj * Math.PI * 0.92) * w.cupDepth
+                                + lipCurl * (1 - 0.22 * uj2)
+                                + Math.sin(uj * Math.PI * 1.8 + seed) * vWave;
+
+                            // Shingle roll, pivot tilt at petal base, offset outward, rotate to golden-angle slot
+                            const rx = px * cosRoll - py * sinRoll;
+                            const ry = px * sinRoll + py * cosRoll;
+                            const ty = ry * cosT - pz * sinT;
+                            const tz = ry * sinT + pz * cosT;
+                            const rW = rBasePetal + tz;
+
+                            const fx = rx * cosA + rW * sinA;
+                            const fz = -rx * sinA + rW * cosA;
+                            const fy = w.yBase + ty;
+
+                            if (isTopRim) {
+                                tempColor.lerpColors(PALETTE.edge, PALETTE.rimGlow, 0.48 + 0.35 * w.layerT);
+                            } else if (isSideRim) {
+                                const lipG = Math.max(0, (vj - 0.35) / 0.65);
+                                tempColor.lerpColors(PALETTE.mid, PALETTE.edge, 0.42 + 0.58 * lipG);
+                            } else {
+                                // Smooth velvet cup shading with subtle tonal grain (no harsh vertical stripe lines)
+                                const cupLit = Math.min(1, Math.pow(vj, 1.25) * 0.78 + uj2 * 0.26);
+                                const velvetGrain = 0.82 + Math.random() * 0.34;
+                                if (cupLit < 0.45) {
+                                    tempColor.lerpColors(deepShadow, PALETTE.core, cupLit / 0.45);
+                                } else {
+                                    tempColor.lerpColors(PALETTE.core, PALETTE.mid, (cupLit - 0.45) / 0.55);
+                                }
+                                tempColor.multiplyScalar((0.46 + 0.22 * w.layerT) * velvetGrain);
+                            }
+
+                            const j = isRim ? 0.004 : 0.016;
+                            addParticle(
+                                fx + (Math.random() - 0.5) * j,
+                                fy + (Math.random() - 0.5) * j,
+                                fz + (Math.random() - 0.5) * j,
+                                tempColor, 'petal', pLayerT, isRim
+                            );
                         }
-
-                        const jx = (Math.random() - 0.5) * 0.012;
-                        const jy = (Math.random() - 0.5) * 0.012;
-                        const jz = (Math.random() - 0.5) * 0.012;
-
-                        addParticle(fx + jx, fy + jy, fz + jz, tempColor, 'petal', t);
                     }
                 }
-            }
+            });
 
             // ==========================================
             // 2. RECEPTACLE & CALYX SEPALS
             // ==========================================
-            for (let i = 0; i < 400; i++) {
+            for (let i = 0; i < 650; i++) {
                 const v = Math.random();
                 const angle = Math.random() * Math.PI * 2;
                 // Smooth urn/bulb tapering cleanly from stem top (0.14 at y=0.34) to outer petal rim (0.42 at y=0.94)
@@ -602,7 +1416,7 @@
                 const cosA = Math.cos(baseAngle);
                 const sinA = Math.sin(baseAngle);
 
-                for (let i = 0; i < 210; i++) {
+                for (let i = 0; i < 340; i++) {
                     const v = Math.random();
                     const u = Math.random() * 2 - 1;
                     const uAbs = Math.abs(u);
@@ -637,7 +1451,7 @@
                 };
             }
 
-            for (let i = 0; i < 1400; i++) {
+            for (let i = 0; i < 2200; i++) {
                 const y = 0.5 - Math.random() * 5.3;
                 const center = getStemCenter(y);
                 const angle = Math.random() * Math.PI * 2;
@@ -652,19 +1466,25 @@
                 addParticle(x, y, z, tempColor, 'stem', 0);
             }
 
-            const thornHeights = [-0.6, -1.7, -2.9, -4.0];
+            // Downward-hooked rose thorns with subtle crimson-tinted tips
+            const thornHeights = [-0.65, -1.75, -2.90, -4.05];
+            const thornTip = new THREE.Color('#cc446b');
             thornHeights.forEach((ty, idx) => {
                 const center = getStemCenter(ty);
-                const angle = idx * 2.1 + 0.5;
-                for (let i = 0; i < 45; i++) {
+                const angle = idx * 2.15 + 0.5;
+                for (let i = 0; i < 75; i++) {
                     const v = Math.random();
                     const u = (Math.random() * 2 - 1) * (1 - v);
-                    const r = 0.13 + v * 0.26;
-                    const yOff = v * 0.12 + u * 0.08 * (1 - v);
-                    const fx = center.x + Math.cos(angle) * r - Math.sin(angle) * u * 0.05;
-                    const fz = center.z + Math.sin(angle) * r + Math.cos(angle) * u * 0.05;
+                    const r = 0.13 + v * 0.27;
+                    const yOff = -Math.pow(v, 1.45) * 0.16 + u * 0.075 * (1 - v);
+                    const fx = center.x + Math.cos(angle) * r - Math.sin(angle) * u * 0.045;
+                    const fz = center.z + Math.sin(angle) * r + Math.cos(angle) * u * 0.045;
 
-                    tempColor.lerpColors(PALETTE.stemDark, PALETTE.stemLight, 0.4 + v * 0.5);
+                    if (v > 0.55) {
+                        tempColor.lerpColors(PALETTE.stemLight, thornTip, (v - 0.55) / 0.45);
+                    } else {
+                        tempColor.lerpColors(PALETTE.stemDark, PALETTE.stemLight, 0.38 + v * 0.5);
+                    }
                     addParticle(fx, ty + yOff, fz, tempColor, 'stem', 0);
                 }
             });
@@ -682,14 +1502,15 @@
                     const lz = 0;
 
                     const p = rotate3D(lx, ly, lz, yawAngle, pitchAngle, flipZ);
-                    tempColor.lerpColors(PALETTE.stemDark, PALETTE.stemLight, 0.45);
+                    tempColor.lerpColors(PALETTE.stemDark, PALETTE.stemLight, 0.48 + t * 0.18);
                     addParticle(stemPos.x + p.x, attachY + p.y, stemPos.z + p.z, tempColor, 'leaf', 0);
                 }
 
+                // Anchor lateral leaflets directly onto the petiole (offsetZ ≈ 0) with zero gap
                 const leaflets = [
-                    { offsetX: 1.15, offsetZ: 0.0, rotY: 0.0, size: 1.05, count: 650 },
-                    { offsetX: 0.65, offsetZ: 0.25, rotY: 0.72, size: 0.76, count: 400 },
-                    { offsetX: 0.65, offsetZ: -0.25, rotY: -0.72, size: 0.76, count: 400 }
+                    { offsetX: 1.12, offsetZ: 0.0, rotY: 0.0, size: 1.06, count: 1050 },
+                    { offsetX: 0.62, offsetZ: 0.03, rotY: 0.78, size: 0.76, count: 650 },
+                    { offsetX: 0.62, offsetZ: -0.03, rotY: -0.78, size: 0.76, count: 650 }
                 ];
 
                 leaflets.forEach(lf => {
@@ -703,8 +1524,9 @@
                         const maxWidth = baseWidth + serration;
 
                         const isEdge = uAbs > 0.84;
-                        const isMidrib = uAbs < 0.08;
-                        if (!isEdge && !isMidrib && Math.random() > 0.65) continue;
+                        const isMidrib = uAbs < 0.075;
+                        const isVein = !isEdge && !isMidrib && Math.abs(Math.sin((v - uAbs * 0.34) * Math.PI * 7.5)) > 0.92;
+                        if (!isEdge && !isMidrib && !isVein && Math.random() > 0.58) continue;
 
                         const lx0 = v * 1.45 * lf.size * scale;
                         const lz0 = u * maxWidth * lf.size * scale;
@@ -721,9 +1543,11 @@
                         if (isEdge) {
                             tempColor.copy(PALETTE.stemLight);
                         } else if (isMidrib) {
-                            tempColor.lerpColors(PALETTE.stemDark, PALETTE.stemLight, 0.75);
+                            tempColor.lerpColors(PALETTE.stemDark, PALETTE.stemLight, 0.82);
+                        } else if (isVein) {
+                            tempColor.lerpColors(PALETTE.stemDark, PALETTE.stemLight, 0.62 + v * 0.22);
                         } else {
-                            tempColor.lerpColors(PALETTE.stemDark, PALETTE.stemLight, 0.25 + v * 0.55);
+                            tempColor.lerpColors(PALETTE.stemDark, PALETTE.stemLight, 0.24 + v * 0.50);
                         }
 
                         addParticle(stemPos.x + p.x, attachY + p.y, stemPos.z + p.z, tempColor, 'leaf', 0);
@@ -749,7 +1573,7 @@
             geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
 
             const material = new THREE.PointsMaterial({
-                size: 0.125,
+                size: 0.112,
                 map: particleTexture,
                 vertexColors: true,
                 transparent: true,
@@ -1297,7 +2121,7 @@
                 isNagmaRevealed = false;
                 autoRotate = true;
 
-                targetRotationX = 0.25;
+                targetRotationX = 0.42;
                 targetZoom = computeFitZoom(aspect, false);
 
                 if (hintEl) hintEl.textContent = 'Tap rose';
@@ -1473,20 +2297,31 @@
             const roseWeight = 1 - morphEase;
             // Upload color buffer every frame while morphing; every 2nd frame during steady rose sheen
             const updateRoseColors = isMorphing || (frameCount & 1) === 0;
+            const t085 = elapsedTime * 0.85;
             const t145 = elapsedTime * 1.45;
             const t115 = elapsedTime * 1.15;
             const t130 = elapsedTime * 1.30;
-            const t185 = elapsedTime * 1.85;
+            const t220 = elapsedTime * 2.20;
             const t300 = elapsedTime * 3.0;
+            const t360 = elapsedTime * 3.6;
             const pCount = particleData.length;
+            // Subtle rose heartbeat factor (double-pulse feel radiating from the core outward)
+            const hbPhase = elapsedTime * 1.25;
+            const hbWave = Math.max(0, Math.sin(hbPhase)) + Math.max(0, Math.sin(hbPhase - 0.55)) * 0.55;
+            const stemSway = Math.sin(t115) * 0.045;
 
-            // Update Rose Particle Positions (Staggered Bloom + Vortex Morph + Living Breath & Sheen)
-            const posAttr = rosePoints.geometry.attributes.position;
-            const posArray = posAttr.array;
-            const colorAttr = rosePoints.geometry.attributes.color;
-            const colorArray = colorAttr.array;
+            // Pure glowing particle style rose (always visible, crisp bright additive dots)
+            rosePoints.visible = true;
+            rosePoints.material.opacity = 1.0;
 
-            for (let i = 0; i < pCount; i++) {
+            // Update Rose Particle Positions (Staggered Bloom + Vortex Morph + Living Rose Animations)
+            if (true) {
+                const posAttr = rosePoints.geometry.attributes.position;
+                const posArray = posAttr.array;
+                const colorAttr = rosePoints.geometry.attributes.color;
+                const colorArray = colorAttr.array;
+
+                for (let i = 0; i < pCount; i++) {
                 const p = particleData[i];
                 let localBloom = 1;
                 let baseX = p.tx;
@@ -1513,15 +2348,34 @@
 
                 if (roseWeight > 0.001) {
                     if (p.partType === 'petal') {
-                        const breathAmp = (0.012 + 0.024 * p.layerT) * localBloom * roseWeight;
-                        const pulse = 1 + Math.sin(t145 - p.layerT * 3.0) * breathAmp;
-                        baseX *= pulse;
-                        baseZ *= pulse;
-                        baseY += Math.sin(t115 - p.layerT * 2.2) * 0.02 * p.layerT * localBloom * roseWeight;
+                        const weight = localBloom * roseWeight;
+                        const lt = p.layerT;
+                        // 1. Living petal unfurl / open-close breathing wave
+                        const openWave = Math.sin(t115 - lt * 2.6);
+                        const breathAmp = 0.022 + 0.055 * lt;
+                        const pulse = 1 + (openWave * breathAmp + hbWave * 0.012 * lt) * weight;
+                        let px = baseX * pulse;
+                        let pz = baseZ * pulse;
+                        // 2. Gentle opposing spiral twist across petal whorls (fast small-angle rot)
+                        const twist = Math.sin(t085 - lt * 2.5) * 0.068 * lt * weight;
+                        baseX = px - pz * twist;
+                        baseZ = pz + px * twist;
+                        // Outer petal tips gently nod downward as they open
+                        baseY += (-openWave * 0.095 - Math.sin(t145 - lt * 3.0) * 0.025) * lt * weight;
                     } else if (p.partType === 'leaf') {
-                        const wind = Math.sin(t130 + p.phase * 0.35) * 0.038 * localBloom * roseWeight;
+                        // Leaf tips flutter smoothly while staying anchored to the stem
+                        const weight = localBloom * roseWeight;
+                        const wind = Math.sin(t130 - p.leafDist * 1.4 + p.phase * 0.15) * 0.065 * p.leafDist * weight;
                         baseY += wind;
-                        baseX += wind * 0.35;
+                        baseX += wind * 0.35 + stemSway * Math.max(0, 1 - (baseY + 4.5) * 0.12) * weight;
+                    } else if (p.partType === 'sepal') {
+                        const weight = localBloom * roseWeight;
+                        const sepalBreath = 1 + Math.sin(t115 - 0.8) * 0.025 * weight;
+                        baseX *= sepalBreath;
+                        baseZ *= sepalBreath;
+                    } else if (p.partType === 'stem') {
+                        const flex = Math.max(0, (0.5 - baseY) / 5.3);
+                        baseX += stemSway * flex * flex * localBloom * roseWeight;
                     }
                 }
 
@@ -1566,14 +2420,24 @@
                             cb = p.b0 + (0.45 - p.b0) * morphEase;
                         }
                     } else if (roseWeight > 0.05) {
-                        const sheenWave = Math.sin(p.layerT * 6.0 - t185);
-                        if (sheenWave > 0) {
-                            const w2 = sheenWave * sheenWave;
-                            const sheen = w2 * w2 * w2 * 0.24 * localBloom * roseWeight;
-                            if (sheen > 0.005) {
-                                cr = Math.min(1.35, cr + sheen * 0.95);
-                                cg = Math.min(1.35, cg + sheen * 0.42);
-                                cb = Math.min(1.35, cb + sheen * 0.55);
+                        // Radiating ruby-to-blush heartbeat wave from inner bud core outward to rims
+                        const ripple = Math.sin(p.layerT * 5.2 - t220);
+                        if (ripple > 0) {
+                            const r2 = ripple * ripple;
+                            const glow = r2 * r2 * 0.34 * localBloom * roseWeight;
+                            cr = Math.min(1.5, cr + glow * 0.95);
+                            cg = Math.min(1.5, cg + glow * 0.42);
+                            cb = Math.min(1.5, cb + glow * 0.62);
+                        }
+                        // Delicate twinkling dewdrop glints along the petal rims
+                        if (p.isRim) {
+                            const glint = Math.sin(t360 + p.phase * 4.3);
+                            if (glint > 0.62) {
+                                const g = (glint - 0.62) * 2.63;
+                                const g2 = g * g * 0.72 * localBloom * roseWeight;
+                                cr = Math.min(1.8, cr + g2);
+                                cg = Math.min(1.8, cg + g2 * 0.88);
+                                cb = Math.min(1.8, cb + g2 * 0.92);
                             }
                         }
                     }
@@ -1600,9 +2464,10 @@
                     colorArray[i3 + 2] = cb;
                 }
             }
-            posAttr.needsUpdate = true;
-            if (updateRoseColors) {
-                colorAttr.needsUpdate = true;
+                posAttr.needsUpdate = true;
+                if (updateRoseColors) {
+                    colorAttr.needsUpdate = true;
+                }
             }
 
             // Update Ambient Floating Sparkles around "Nagma"
